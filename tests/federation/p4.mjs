@@ -1,0 +1,13 @@
+import {C,ok,until} from './lib.mjs'; import fs from 'fs';
+const {v,f}=JSON.parse(fs.readFileSync('st.json')); const a=new C('alice'),b=new C('bob'),c=new C('chloe'),e=new C('alice'); 
+console.log('-- Alice revient'); await until(()=>a.login('alice')); await b.login('alice'); await c.login('chloe'); await e.login('emma');
+const t=Date.now(); ok(await until(async()=>(await a.doc(v,'item:panne000001')).title,60000),'Alice rattrape son retard en '+Math.round((Date.now()-t)/1000)+' s');
+ok(await until(async()=>(await a.q('GET','/api/circles/'+v)).members.some(m=>m.displayName==='Nina')),'Nina connue chez Alice');
+ok(await until(async()=>{await e.doc(v,'item:ancien0001');return e.s===403}),'Emma, retirée pendant la panne, n’a plus accès chez Alice');
+console.log('-- exclusion de Chloé'); await a.q('DELETE',`/api/circles/${v}/hosts/${c.sid}`); ok(a.s===200,'Alice retire l’installation de Chloé');
+await a.put(v,{_id:'item:apres000001',type:'item',title:'Après exclusion',ownerId:a.name}); ok(await until(async()=>(await b.doc(v,'item:apres000001')).title),'Bob reçoit');
+await new Promise(r=>setTimeout(r,6000)); const x=await c.doc(v,'item:apres000001'); ok(!x||!x.title,'Chloé ne reçoit plus rien');
+console.log('-- Chloé revient'); let code=(await a.q('POST',`/api/circles/${v}/host-invites`,{})).code; let r=await c.q('POST','/api/host-join',{code}); ok(r.ok&&(await c.doc(v,'item:apres000001')).title,'réinvitée, elle rattrape '+(r.error||''));
+console.log('-- Alice quitte définitivement'); await a.put(v,{_id:'item:dernier00001',type:'item',title:'Dernier',ownerId:a.name}); r=await a.q('DELETE','/api/circles/'+v,{confirmName:'Voisins'}); ok(r.ok,'Alice supprime sa copie '+(r.error||''));
+ok((await b.doc(v,'item:dernier00001')).title==='Dernier','Bob garde tout, y compris le dernier ajout'); ok(!(await b.q('GET','/api/circles/'+v)).hosts.some(h=>h.name==='alice'),'Alice n’est plus hôte');
+ok((await a.q('GET','/api/me')).circles.map(x=>x.name).join()==='Famille','Alice garde Famille'); ok(await until(async()=>(await c.q('GET','/api/circles/'+v)).hosts.filter(h=>h.lastOk).length===1),'Bob et Chloé restent reliés');

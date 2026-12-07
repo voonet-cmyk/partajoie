@@ -895,6 +895,12 @@ function viewCircles() {
       <label>Le code d'invitation<input name="code" autocapitalize="characters" autocomplete="off" required placeholder="ABEILLE-7K2P"></label>
       <button class="btn" type="submit">Rejoindre</button>
     </form>
+    ${S.state.me.serverAdmin ? `<h2>Héberger le groupe d'une autre installation</h2>
+    <p class="muted">Un voisin qui a sa propre installation vous a donné un code d'hébergement ? Son groupe sera copié ici et restera à jour des deux côtés : si l'une s'arrête, l'autre continue. Vos autres groupes ne sont pas partagés.</p>
+    <form data-form="host-join" class="stack">
+      <label>Le code d'hébergement<textarea name="code" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="PJ1.…"></textarea></label>
+      <button class="btn" type="submit">Héberger ce groupe</button>
+    </form>` : ''}
   </div>`);
 }
 
@@ -916,6 +922,9 @@ function viewCircle(db) {
     ${c.canInvite ? `<button class="btn primary" data-act="invite" data-db="${esc(db)}">➕ Inviter quelqu'un</button>` : '<p class="muted">Seuls les administrateurs peuvent inviter dans ce groupe.</p>'}
     <h2>Réutiles (${members.length})</h2>
     <ul class="rows">${rows}</ul>
+    <h2>Installations</h2>
+    <div id="hosts" data-db="${esc(db)}">${hostsCache[db] || '<p class="muted">Chargement…</p>'}</div>
+    ${admin ? `<button class="btn" data-act="host-invite" data-db="${esc(db)}">🏠 Partager avec une autre installation</button>` : ''}
     ${admin ? `<h2>Réglages</h2>
       <form data-form="circle-edit" data-db="${esc(db)}" class="stack">
         <label>Nom<input name="name" maxlength="60" required value="${esc(c.name)}"></label>
@@ -930,6 +939,29 @@ function viewCircle(db) {
     </div>
     <p class="muted">Les Réutiles voient les objets publiés dans ce groupe. Un Réutile retiré perd l'accès, mais ce qu'il avait déjà synchronisé sur son appareil peut y rester.</p>
   </div>`);
+  fillHosts(db, admin);
+}
+
+// Installations qui hébergent ce groupe, et état de la liaison avec chacune.
+const hostsCache = {};
+const hostsAt = {};
+async function fillHosts(db, admin) {
+  if (Date.now() - (hostsAt[db] || 0) < 5000) return;
+  hostsAt[db] = Date.now();
+  try {
+    const { hosts } = await api('GET', '/circles/' + db);
+    const line = (h) => {
+      if (h.self) return h.removed ? '⚠️ Cette installation a été retirée : elle ne reçoit plus les nouveautés.' : 'Cette installation';
+      if (h.error) return `🔴 ${esc(h.error)}${h.lastOk ? ` · vue le ${fmtShort(h.lastOk)}` : ''}`;
+      return h.lastOk ? '🟢 À jour' : '⏳ Connexion…';
+    };
+    hostsCache[db] = `<ul class="rows">${hosts.map((h) => `<li class="row"><span><strong>${esc(h.name)}</strong><br><span class="muted">${line(h)}</span></span>
+      ${admin && !h.self ? `<button class="btn small danger" data-act="host-remove" data-db="${esc(db)}" data-id="${esc(h.id)}" data-name="${esc(h.name)}">Retirer</button>` : ''}</li>`).join('')}</ul>`;
+  } catch (e) {
+    hostsCache[db] = `<p class="muted">${esc(e.message)}</p>`;
+  }
+  const box = document.querySelector(`#hosts[data-db="${db}"]`);
+  if (box) box.innerHTML = hostsCache[db];
 }
 
 // ---------- Mon compte ----------
@@ -938,7 +970,7 @@ function viewMe() {
   const me = S.state.me;
   setView(`<div class="page">
     <h1>Mon compte</h1>
-    <div class="panel"><strong>${esc(me.displayName)}</strong><br><span class="muted">Identifiant : ${esc(me.name)}</span></div>
+    <div class="panel"><strong>${esc(me.displayName)}</strong><br><span class="muted">Identifiant : ${esc(me.login || me.name)}</span></div>
     <h2>Changer de mot de passe</h2>
     <form data-form="password" class="stack">
       <label>Mot de passe actuel<input name="oldPassword" type="password" autocomplete="current-password" required></label>
@@ -1286,6 +1318,26 @@ const actions = {
       /* annulé */
     }
   },
+  'host-invite': (el) => guarded(async () => {
+    const db = el.dataset.db;
+    if (!confirm("La personne qui héberge l'autre installation aura une copie complète de ce groupe et en deviendra administratrice. Ne le proposez qu'à quelqu'un de confiance. Continuer ?")) return;
+    const r = await api('POST', `/circles/${db}/host-invites`);
+    dialog(`<div class="stack">
+      <h2>Code d'hébergement</h2>
+      <p>Sur son installation, votre voisin ouvre <strong>Agréés</strong>, puis <strong>Héberger le groupe d'une autre installation</strong>, et colle ce code :</p>
+      <textarea rows="5" readonly id="hostCode">${esc(r.code)}</textarea>
+      <p class="muted">Valable 24 heures, une seule fois. Envoyez-le en privé : il donne accès à tout le groupe.</p>
+      <div class="actions"><button class="btn primary" data-act="copy" data-text="${esc(r.code)}">Copier le code</button>
+      ${navigator.share ? `<button class="btn" data-act="share" data-text="${esc(r.code)}">Partager…</button>` : ''}
+      <button class="btn" data-act="close">Fermer</button></div></div>`);
+  }),
+  'host-remove': (el) => guarded(async () => {
+    if (!confirm(`Retirer l'installation « ${el.dataset.name} » ? Elle gardera ce qu'elle a déjà copié, mais ne recevra plus rien, et ses Réutiles quitteront le groupe.`)) return;
+    await api('DELETE', `/circles/${el.dataset.db}/hosts/${el.dataset.id}`);
+    hostsAt[el.dataset.db] = 0;
+    await S.refreshCircles();
+    route();
+  }),
   role: (el) => guarded(async () => {
     await api('POST', `/circles/${el.dataset.db}/members/${el.dataset.user}/role`, { role: el.dataset.role });
     await S.refreshCircles();
@@ -1304,7 +1356,7 @@ const actions = {
     go('#/circles');
   }),
   'delete-circle': (el) => guarded(async () => {
-    const typed = prompt(`Cette action supprime le groupe et tous ses objets pour tous ses Réutiles.\nPour confirmer, saisissez le nom du groupe : ${el.dataset.name}`);
+    const typed = prompt(`Cette action supprime le groupe et tous ses objets sur cette installation. S'il est partagé, les autres installations le gardent, mais les Réutiles inscrits ici n'y auront plus accès.\nPour confirmer, saisissez le nom du groupe : ${el.dataset.name}`);
     if (typed === null) return;
     await api('DELETE', `/circles/${el.dataset.db}`, { confirmName: typed });
     await S.refreshCircles();
@@ -1369,6 +1421,12 @@ const forms = {
     const r = await api('POST', '/join', { code });
     await S.refreshCircles();
     toast(`Bienvenue dans « ${r.circle.name} ».`);
+    go('#/circle/' + r.circle.db);
+  },
+  async 'host-join'(f) {
+    const r = await api('POST', '/host-join', { code: f.elements['code'].value });
+    await S.refreshCircles();
+    toast(`Le groupe « ${r.circle.name} » est maintenant hébergé ici.`);
     go('#/circle/' + r.circle.db);
   },
   async 'circle-new'(f) {

@@ -3,6 +3,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import validatePartage from './validate_doc_update.js';
+import { createFederation } from './federation.js';
+import { migrate } from './migrate.js';
 
 const COUCH = (process.env.COUCHDB_URL || 'http://couchdb:5984').replace(/\/+$/, '');
 const ADMIN_AUTH =
@@ -161,9 +163,10 @@ async function readBody(req) {
     if (size > 100_000) throw new HttpError(413, 'Requête trop volumineuse.');
     chunks.push(chunk);
   }
-  if (!size) return {};
+  const raw = Buffer.concat(chunks);
+  if (!size) return { raw, body: {} };
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return { raw, body: JSON.parse(raw.toString('utf8')) || {} };
   } catch {
     throw new HttpError(400, 'Requête illisible.');
   }
@@ -188,10 +191,15 @@ async function currentUser(req) {
   const name = r.data && r.data.userCtx && r.data.userCtx.name;
   if (!name) throw new HttpError(401, 'Connexion requise.');
   const u = await couch('GET', `/_users/${enc(userDocId(name))}`);
-  return { name, displayName: (u.data && u.data.displayName) || name };
+  return {
+    name,
+    login: name.split('@')[0],
+    displayName: (u.data && u.data.displayName) || name.split('@')[0],
+    serverAdmin: !!(u.data && u.data.serverAdmin),
+  };
 }
 
-async function createUser({ username, password, displayName }) {
+async function createUser({ username, password, displayName, serverAdmin }) {
   if (!/^[a-z0-9][a-z0-9_.-]{2,29}$/.test(username)) {
     throw new HttpError(400, "Identifiant : 3 à 30 caractères (minuscules, chiffres, . _ -).");
   }
@@ -200,8 +208,11 @@ async function createUser({ username, password, displayName }) {
     throw new HttpError(400, 'Mot de passe : 8 caractères minimum.');
   }
   const dn = cleanText(displayName || username, 40, 'Nom affiché', { required: true });
-  const r = await couch('PUT', `/_users/${enc(userDocId(username))}`, {
-    name: username,
+  // Identifiant unique entre toutes les installations : « nom@serveur ». On se connecte avec le nom seul.
+  const name = `${username}@${fed.self.id}`;
+  const r = await couch('PUT', `/_users/${enc(userDocId(name))}`, {
+    name,
+    ...(serverAdmin ? { serverAdmin: true } : {}),
     password,
     roles: [],
     type: 'user',
@@ -210,7 +221,7 @@ async function createUser({ username, password, displayName }) {
   if (r.status === 409) throw new HttpError(409, 'Cet identifiant est déjà pris.');
   if (!r.ok) throw new Error(`création utilisateur -> ${r.status} ${JSON.stringify(r.data)}`);
   usersExist = true;
-  return { name: username, displayName: dn };
+  return { name, displayName: dn };
 }
 
 // ---------- Cercles ----------
@@ -224,55 +235,38 @@ async function ensureDesign(db) {
   });
 }
 
-// Synchronise la base du groupe avec la fiche de référence (droits d'accès, Réutiles, métadonnées).
-async function applyCircle(circle) {
-  const db = circle.db;
-  const names = Object.keys(circle.members);
+// Droits d'accès à la base du groupe, d'après ses fiches membres. Le rôle « _admin » garantit que la base
+// n'est jamais ouverte à tous, même sans aucun membre.
+async function applySecurity(db) {
+  const names = (await listDocs(db, 'member:')).filter((m) => !m.removed).map((m) => m.name).sort();
+  const cur = await couch('GET', `/${db}/_security`);
+  const old = cur.data && cur.data.members;
+  if (old && JSON.stringify(old.names) === JSON.stringify(names) && (old.roles || []).includes('_admin')) return;
   await couchOk('PUT', `/${db}/_security`, {
-    admins: { names: [], roles: [] },
-    members: { names, roles: [] },
+    admins: { names: [], roles: ['_admin'] },
+    members: { names, roles: ['_admin'] },
   });
-  await upsert(db, 'circle:meta', (doc) => {
-    const next = {
-      ...(doc || {}),
-      type: 'circle',
-      db,
-      name: circle.name,
-      description: circle.description || '',
-      settings: circle.settings,
-      createdAt: circle.createdAt,
-    };
-    if (doc && JSON.stringify({ ...doc, _id: 0, _rev: 0 }) === JSON.stringify({ ...next, _id: 0, _rev: 0 })) return null;
-    return next;
-  });
-  for (const [name, m] of Object.entries(circle.members)) {
-    await upsert(db, `member:${name}`, (doc) => {
-      const next = {
-        type: 'member',
-        name,
-        displayName: m.displayName,
-        role: m.role,
-        joinedAt: m.joinedAt,
-        invitedBy: m.invitedBy || null,
-      };
-      if (doc) {
-        const same = Object.keys(next).every((k) => doc[k] === next[k]);
-        if (same) return null;
-      }
-      return next;
-    });
-  }
-  const existing = await listDocs(db, 'member:');
-  for (const d of existing) {
-    if (!memberOf(circle, d.name)) await deleteDoc(db, d._id);
-  }
 }
 
+const fed = createFederation({ couch, couchOk, upsert, listDocs, enc, HttpError, APP_DB, PUBLIC_URL, applySecurity, ensureDesign, circleDocId });
+
+const ensureMeta = (c) => upsert(c.db, 'circle:meta', (doc) => (doc ? null : {
+  type: 'circle', db: c.db, name: c.name, description: c.description || '', settings: c.settings, createdAt: c.createdAt,
+}));
+
+// Un groupe = sa base : « circle:meta » (réglages) et « member:… » (membres, retirés compris), répliqués entre
+// hôtes. La base de l'API ne garde que la liste des groupes hébergés ici.
 async function getCircle(db) {
   assertDbName(db);
-  const r = await couch('GET', `/${APP_DB}/${enc(circleDocId(db))}`);
-  if (r.status !== 200) throw new HttpError(404, 'Groupe introuvable.');
-  return r.data;
+  const reg = await couch('GET', `/${APP_DB}/${enc(circleDocId(db))}`);
+  if (reg.status !== 200) throw new HttpError(404, 'Groupe introuvable.');
+  const [meta, docs] = await Promise.all([couch('GET', `/${db}/circle%3Ameta`), listDocs(db, 'member:')]);
+  const members = Object.create(null);
+  for (const m of docs) {
+    if (!m.removed) members[m.name] = { displayName: m.displayName, role: m.role, joinedAt: m.joinedAt, invitedBy: m.invitedBy };
+  }
+  const d = meta.status === 200 ? meta.data : {};
+  return { db, name: d.name || 'Groupe', description: d.description || '', settings: d.settings || {}, members };
 }
 
 async function requireMember(db, username) {
@@ -291,50 +285,32 @@ async function requireAdmin(db, username) {
 async function createCircle(user, name, description) {
   const db = 'c_' + crypto.randomBytes(8).toString('hex');
   await couchOk('PUT', `/${db}`);
+  await couchOk('PUT', `/${db}/_security`, { admins: { names: [], roles: ['_admin'] }, members: { names: [], roles: ['_admin'] } });
   await ensureDesign(db);
   const now = new Date().toISOString();
-  const circle = {
-    type: 'circle',
-    db,
-    name,
-    description,
-    createdAt: now,
-    createdBy: user.name,
-    settings: { membersCanInvite: true },
-    members: {
-      [user.name]: { displayName: user.displayName, role: 'admin', joinedAt: now, invitedBy: null },
-    },
-  };
-  await couchOk('PUT', `/${APP_DB}/${enc(circleDocId(db))}`, circle);
-  await applyCircle(circle);
-  return circle;
+  await ensureMeta({ db, name, description, settings: { membersCanInvite: true }, createdAt: now });
+  await upsert(db, `member:${user.name}`, () => memberDoc(user, 'admin', null));
+  await fed.ensureSelfHost(db);
+  await applySecurity(db);
+  await couchOk('PUT', `/${APP_DB}/${enc(circleDocId(db))}`, { type: 'circle', db, createdAt: now, createdBy: user.name });
+  return getCircle(db);
 }
+
+const memberDoc = (user, role, invitedBy) => ({
+  type: 'member', name: user.name, displayName: user.displayName, role, joinedAt: new Date().toISOString(), invitedBy, removed: false,
+});
 
 async function addMember(db, user, invitedBy) {
-  const circle = await upsert(APP_DB, circleDocId(db), (c) => {
-    if (!c) throw new HttpError(404, 'Groupe introuvable.');
-    if (memberOf(c, user.name)) return null;
-    c.members[user.name] = {
-      displayName: user.displayName,
-      role: 'member',
-      joinedAt: new Date().toISOString(),
-      invitedBy: invitedBy || null,
-    };
-    return c;
-  });
-  await applyCircle(circle);
-  return circle;
+  await getCircle(db);
+  await upsert(db, `member:${user.name}`, (d) => (d && !d.removed ? null : { ...(d || {}), ...memberDoc(user, 'member', invitedBy || null) }));
+  await applySecurity(db);
+  return getCircle(db);
 }
 
+// Le retrait est noté dans la fiche (plutôt que de l'effacer) pour l'emporter sur une modification faite ailleurs.
 async function removeMember(db, username) {
-  const circle = await upsert(APP_DB, circleDocId(db), (c) => {
-    if (!c) throw new HttpError(404, 'Groupe introuvable.');
-    if (!memberOf(c, username)) return null;
-    delete c.members[username];
-    return c;
-  });
-  await applyCircle(circle);
-  return circle;
+  await upsert(db, `member:${username}`, (d) => (d && !d.removed ? { ...d, removed: true, removedAt: new Date().toISOString() } : null));
+  await applySecurity(db);
 }
 
 function circleSummary(circle, username) {
@@ -351,8 +327,8 @@ function circleSummary(circle, username) {
 }
 
 async function circlesOf(username) {
-  const all = await listDocs(APP_DB, 'circle:');
-  return all.filter((c) => memberOf(c, username));
+  const all = await Promise.all((await listDocs(APP_DB, 'circle:')).map((c) => getCircle(c.db).catch(() => null)));
+  return all.filter((c) => c && memberOf(c, username));
 }
 
 // ---------- Invitations ----------
@@ -546,12 +522,12 @@ const route = (method, pattern, handler) => routes.push({ method, pattern, handl
 
 route('GET', /^\/api\/health$/, async () => ({ ok: true }));
 
-route('GET', /^\/api\/status$/, async () => ({ setupNeeded: !(await hasUsers()) }));
+route('GET', /^\/api\/status$/, async () => ({ setupNeeded: !(await hasUsers()), server: { id: fed.self.id, name: fed.self.name } }));
 
 route('GET', /^\/api\/me$/, async (ctx) => {
   const user = await currentUser(ctx.req);
   const circles = (await circlesOf(user.name)).map((c) => circleSummary(c, user.name));
-  return { user, circles, publicUrl: PUBLIC_URL };
+  return { user, circles, publicUrl: PUBLIC_URL, server: { id: fed.self.id, name: fed.self.name } };
 });
 
 route('POST', /^\/api\/signup$/, async (ctx) => {
@@ -562,7 +538,7 @@ route('POST', /^\/api\/signup$/, async (ctx) => {
     if (!SETUP_CODE || !safeEqual(String(b.code || '').trim(), SETUP_CODE)) {
       throw new HttpError(403, 'Code de création du premier compte incorrect.');
     }
-    const user = await createUser({ username, password: b.password, displayName: b.displayName });
+    const user = await createUser({ username, password: b.password, displayName: b.displayName, serverAdmin: true });
     return { ok: true, user, first: true };
   }
   const inv = await findInvite(b.code);
@@ -578,8 +554,7 @@ route('GET', /^\/api\/invites\/([A-Za-z0-9-]+)$/, async (ctx, code) => {
   const inv = await findInvite(code);
   let circleName = null;
   if (inv.circle) {
-    const c = await couch('GET', `/${APP_DB}/${enc(circleDocId(inv.circle))}`);
-    if (c.status === 200) circleName = c.data.name;
+    circleName = (await getCircle(inv.circle)).name;
   }
   const inviter = await couch('GET', `/_users/${enc(userDocId(inv.createdBy))}`);
   return {
@@ -614,21 +589,20 @@ route('GET', /^\/api\/circles\/(c_[a-z0-9]+)$/, async (ctx, db) => {
   const user = await currentUser(ctx.req);
   const { circle } = await requireMember(db, user.name);
   const members = Object.entries(circle.members).map(([name, m]) => ({ name, ...m }));
-  return { circle: circleSummary(circle, user.name), members };
+  return { circle: circleSummary(circle, user.name), members, hosts: await fed.hostsOf(db) };
 });
 
 route('PATCH', /^\/api\/circles\/(c_[a-z0-9]+)$/, async (ctx, db) => {
   const user = await currentUser(ctx.req);
   await requireAdmin(db, user.name);
   const b = ctx.body;
-  const updated = await upsert(APP_DB, circleDocId(db), (c) => {
+  await upsert(db, 'circle:meta', (c) => {
     if (b.name !== undefined) c.name = cleanText(b.name, 60, 'Nom du groupe', { required: true });
     if (b.description !== undefined) c.description = cleanText(b.description, 300, 'Description');
     if (b.membersCanInvite !== undefined) c.settings = { ...c.settings, membersCanInvite: !!b.membersCanInvite };
     return c;
   });
-  await applyCircle(updated);
-  return { ok: true, circle: circleSummary(updated, user.name) };
+  return { ok: true, circle: circleSummary(await getCircle(db), user.name) };
 });
 
 route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)$/, async (ctx, db) => {
@@ -637,8 +611,9 @@ route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)$/, async (ctx, db) => {
   if (String(ctx.body.confirmName || '').trim() !== circle.name) {
     throw new HttpError(400, 'Saisissez le nom exact du groupe pour confirmer la suppression.');
   }
-  await couch('DELETE', `/${db}`);
+  await fed.leave(db); // groupe partagé : les autres installations le gardent
   await deleteDoc(APP_DB, circleDocId(db));
+  await couch('DELETE', `/${db}`);
   for (const inv of await listDocs(APP_DB, 'inv:')) {
     if (inv.circle === db) await deleteDoc(APP_DB, inv._id);
   }
@@ -676,7 +651,7 @@ route('POST', /^\/api\/circles\/(c_[a-z0-9]+)\/invites$/, async (ctx, db) => {
   };
 });
 
-route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.-]+)$/, async (ctx, db, target) => {
+route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.@-]+)$/, async (ctx, db, target) => {
   const user = await currentUser(ctx.req);
   const { circle, member } = await requireMember(db, user.name);
   if (!memberOf(circle, target)) throw new HttpError(404, 'Réutile introuvable.');
@@ -694,21 +669,49 @@ route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.-]+)$/, asyn
   return { ok: true };
 });
 
-route('POST', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.-]+)\/role$/, async (ctx, db, target) => {
+route('POST', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.@-]+)\/role$/, async (ctx, db, target) => {
   const user = await currentUser(ctx.req);
   await requireAdmin(db, user.name);
   const role = ctx.body.role === 'admin' ? 'admin' : 'member';
-  const updated = await upsert(APP_DB, circleDocId(db), (c) => {
-    if (!memberOf(c, target)) throw new HttpError(404, 'Réutile introuvable.');
-    c.members[target].role = role;
-    if (!Object.values(c.members).some((m) => m.role === 'admin')) {
-      throw new HttpError(409, 'Il faut au moins un administrateur.');
-    }
-    return c;
-  });
-  await applyCircle(updated);
+  const circle = await getCircle(db);
+  if (!memberOf(circle, target)) throw new HttpError(404, 'Réutile introuvable.');
+  circle.members[target].role = role;
+  if (!Object.values(circle.members).some((m) => m.role === 'admin')) {
+    throw new HttpError(409, 'Il faut au moins un administrateur.');
+  }
+  await upsert(db, `member:${target}`, (d) => ({ ...d, role }));
   return { ok: true };
 });
+
+// ---------- Plusieurs installations pour un même groupe ----------
+
+// Un administrateur du groupe crée un code pour qu'une autre installation l'héberge aussi.
+route('POST', /^\/api\/circles\/(c_[a-z0-9]+)\/host-invites$/, async (ctx, db) => {
+  rateLimit(ctx.req, 'host-invite', 20, 3600_000);
+  const user = await currentUser(ctx.req);
+  await requireAdmin(db, user.name);
+  return { ok: true, code: await fed.createHostInvite(db, user) };
+});
+
+// Le propriétaire de cette installation saisit un tel code.
+route('POST', /^\/api\/host-join$/, async (ctx) => {
+  rateLimit(ctx.req, 'host-join', 20, 3600_000);
+  const user = await currentUser(ctx.req);
+  if (!user.serverAdmin) throw new HttpError(403, 'Réservé au propriétaire de cette installation.');
+  const db = await fed.acceptHostInvite(ctx.body.code, user);
+  return { ok: true, circle: circleSummary(await getCircle(db), user.name) };
+});
+
+route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)\/hosts\/([a-z2-7]{12})$/, async (ctx, db, id) => {
+  const user = await currentUser(ctx.req);
+  await requireAdmin(db, user.name);
+  if (id === fed.self.id) throw new HttpError(400, 'Pour cesser de l\'héberger ici, supprimez le groupe de cette installation.');
+  await fed.removeHost(db, id);
+  fed.supervise();
+  return { ok: true };
+});
+
+fed.mountRoutes(route, rateLimit);
 
 route('POST', /^\/api\/me\/password$/, async (ctx) => {
   rateLimit(ctx.req, 'password', 10, 3600_000);
@@ -767,8 +770,8 @@ const server = http.createServer(async (req, res) => {
       if (r.method !== req.method) continue;
       const m = r.pattern.exec(path);
       if (!m) continue;
-      const body = req.method === 'GET' ? {} : await readBody(req);
-      const out = await r.handler({ req, body }, ...m.slice(1));
+      const { raw, body } = req.method === 'GET' ? { raw: '', body: {} } : await readBody(req);
+      const out = await r.handler({ req, body, raw, query: url.searchParams }, ...m.slice(1));
       if (out && out.__raw) {
         res.writeHead(out.status, { ...out.headers, 'Content-Length': out.body.length });
         return res.end(out.body);
@@ -806,12 +809,17 @@ async function init() {
     admins: { names: [], roles: ['_admin'] },
     members: { names: [], roles: ['_admin'] },
   });
-  // Met à jour les règles d'écriture de tous les Emprunteurs Agréés (utile après une mise à jour de l'appli).
+  await fed.initSelf();
+  await migrate({ couch, couchOk, upsert, listDocs, deleteDoc, enc, APP_DB, serverId: fed.self.id, ensureMeta });
+  // Met à jour les règles d'écriture et les droits de tous les Emprunteurs Agréés (utile après une mise à jour de l'appli).
   for (const c of await listDocs(APP_DB, 'circle:')) {
     await ensureDesign(c.db);
+    await fed.ensureSelfHost(c.db);
+    await applySecurity(c.db);
   }
   await hasUsers();
-  server.listen(PORT, () => console.log(`API prête sur le port ${PORT}`));
+  server.listen(PORT, () => console.log(`API prête sur le port ${PORT} (installation « ${fed.self.name} », ${fed.self.id})`));
+  await fed.start();
 }
 
 init().catch((e) => {

@@ -105,11 +105,14 @@ export async function logout() {
 }
 
 export async function login(name, password) {
+  // Les identifiants sont « nom@serveur » ; on ne saisit que le nom.
+  let full = String(name).trim().toLowerCase();
+  if (!full.includes('@')) full += '@' + (await api('GET', '/status')).server.id;
   const res = await fetch('/couchdb/_session', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: String(name).trim().toLowerCase(), password }),
+    body: JSON.stringify({ name: full, password }),
   });
   if (!res.ok) {
     const e = new Error(res.status === 401 ? 'Identifiant ou mot de passe incorrect.' : 'Connexion impossible.');
@@ -228,7 +231,9 @@ async function reload(db) {
     if (d.type === 'item') out.items.push(d);
     else if (d.type === 'loan') out.loans.push(d);
     else if (d.type === 'request') out.requests.push(d);
-    else if (d.type === 'member') out.members.push(d);
+    else if (d.type === 'member') {
+      if (!d.removed) out.members.push(d);
+    }
     else if (d.type === 'circle') out.meta = d;
   }
   if (!locals[db]) return;

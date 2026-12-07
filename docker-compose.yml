@@ -22,6 +22,8 @@ services:
       COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
       SETUP_CODE: ${SETUP_CODE}
       PUBLIC_URL: ${PUBLIC_URL}
+      # Nom de cette installation, montré aux autres hôtes (par défaut : début de PUBLIC_URL)
+      SERVER_NAME: ${SERVER_NAME:-}
       PORT: "3000"
 
   web:

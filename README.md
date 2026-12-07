@@ -54,6 +54,16 @@ Prérequis : Docker et Docker Compose installés.
 - Pour le HTTPS, il vous faut un nom de domaine et soit un reverse proxy avec certificat (Let's Encrypt), soit un tunnel (par exemple Cloudflare Tunnel) qui redirige vers le port 8080 de vega. Le nom choisi doit être celui indiqué dans `PUBLIC_URL` du fichier `.env` : il sert aux liens d'invitation et aux QR codes. Si vous le modifiez, relancez `docker compose up -d`. **Les étiquettes déjà imprimées contiennent l'ancienne adresse** : choisissez-la définitive avant d'imprimer.
 - N'ouvrez pas d'autres ports de la box que celui du proxy ou du tunnel. CouchDB n'est volontairement pas exposé : seul nginx le joint, et il ne laisse passer que les bases des Emprunteurs Agréés.
 
+## Plusieurs installations, des groupes en commun
+
+Chaque voisin peut avoir sa propre installation ; on ne partage que les groupes choisis. Dans le groupe, un administrateur clique « Partager avec une autre installation » et envoie le code (24 h, usage unique). Le propriétaire de l'autre installation le colle dans « Agréés », « Héberger le groupe d'une autre installation ».
+
+- Chaque hôte a une copie complète et tire les nouveautés de tous les autres (`api/federation.js`). Pas de chef : si l'un s'arrête, les autres continuent, et il se rattrape à son retour.
+- Un hôte peut techniquement lire et modifier tout le groupe : ne partager qu'avec quelqu'un de confiance.
+- `PUBLIC_URL` doit être une adresse https joignable depuis Internet. `SERVER_NAME` (facultatif) est le nom montré aux autres.
+- Les identifiants sont en interne « nom@empreinte-du-serveur ». La clé du serveur est dans CouchDB : ne jamais faire tourner deux installations avec la même copie des données.
+- Test complet : `tests/federation/run.sh` (trois installations jetables).
+
 ## Sauvegardes (important)
 
 Toutes les données sont dans `data/couchdb/` (et le fichier `.env`). Sauvegardez ces deux éléments, par exemple vers le NAS :
