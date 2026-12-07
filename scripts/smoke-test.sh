@@ -1,5 +1,5 @@
 #!/bin/sh
-# Vérifie, sur le VRAI CouchDB de vega, que les règles de sécurité fonctionnent :
+# Vérifie, sur le vrai CouchDB, que les règles de sécurité fonctionnent :
 # propriétaires seuls autorisés à modifier, non-membres refusés, administration de CouchDB inaccessible.
 #
 # À lancer UNE SEULE FOIS, juste après l'installation, AVANT de créer vos vrais comptes.
@@ -7,7 +7,8 @@
 set -e
 cd "$(dirname "$0")/.."
 . ./.env
-BASE="${1:-http://localhost:${WEB_PORT:-8080}}"
+WEB_PORT=${WEB_PORT:-8080}
+BASE="${1:-http://localhost:${WEB_PORT##*:}}"
 J1=$(mktemp); J2=$(mktemp)
 JSON='Content-Type: application/json'
 HDR='X-Partage: 1'

@@ -1,6 +1,6 @@
 # Installer Partajoie chez vous
 
-Partajoie sert à prêter, donner et vendre entre voisins. Avec votre propre installation, vos données restent chez vous, et vous ne partagez que les groupes de votre choix. Si l'installation d'un voisin s'arrête, les groupes que vous avez en commun continuent chez vous.
+Partajoie sert à prêter, donner et vendre entre voisins. Avec votre propre installation, vos données restent chez vous, et vous ne partagez que les cercles de votre choix. Si l'installation d'un voisin s'arrête, les cercles que vous avez en commun continuent chez vous.
 
 **Vous voulez seulement utiliser l'appli ?** N'installez rien : demandez une invitation à un voisin.
 
@@ -47,26 +47,30 @@ curl -fsSL https://raw.githubusercontent.com/voonet-cmyk/partajoie/main/install.
 
 **Mot de passe oublié ?** Les personnes inscrites chez vous passent par l'écran de connexion, et vous validez leur demande dans « Mon compte ». Pour le vôtre, dans le dossier `partajoie` : `docker compose exec api node reset-password.js votre-identifiant`.
 
-## 4. Partager un groupe avec un voisin
+## 4. Partager un cercle avec un voisin
 
 **Pour recevoir le sien :**
-1. Il ouvre son groupe, touche « Partager avec une autre installation » et vous envoie le code **en privé**.
+1. Il ouvre son cercle, touche « Partager avec une autre installation » et vous envoie le code **en privé**.
 2. Chez vous : « Mes cercles », puis « Héberger le groupe d'une autre installation ». Collez le code.
 
-Le groupe apparaît avec tous ses objets. Le code est valable 24 heures, une seule fois.
+Le cercle apparaît avec tous ses objets. Le code est valable 24 heures, une seule fois.
 
-**Pour partager le vôtre,** c'est l'inverse. Vos autres groupes restent chez vous.
+**Pour partager le vôtre,** c'est l'inverse. Vos autres cercles restent chez vous.
 
-**À savoir :** chaque personne qui héberge un groupe peut en lire et en modifier tout le contenu. Ne partagez qu'avec des gens de confiance.
+**À savoir :** chaque personne qui héberge un cercle peut en lire et en modifier tout le contenu. Ne partagez qu'avec des gens de confiance.
 
 ## Ensuite
 
 | Pour… | Faites… |
 |---|---|
-| Mettre à jour | coller la même ligne qu'à l'installation |
+| Mettre à jour | coller la même ligne qu'à l'installation, puis fermer et rouvrir l'appli sur les téléphones |
 | Arrêter (dans le dossier `partajoie`) | `docker compose down` |
 | Redémarrer | `docker compose up -d` |
 | Voir ce qui ne va pas | `docker compose logs --tail 50 api` |
+
+Si vous partagez un cercle avec un voisin, **mettez à jour les deux installations** : une ancienne version ignore les nouveautés.
+
+L'appli elle-même s'explique dans son aide : le bouton **?** en haut de l'écran.
 
 **Sauvegardez** de temps en temps le dossier `data` et le fichier `.env` :
 
@@ -85,6 +89,7 @@ Ne remettez jamais la même sauvegarde en marche sur deux machines à la fois.
 - **« Tailscale n'a pas donné de nom à cette machine » :** activez « MagicDNS » dans la [page DNS de Tailscale](https://login.tailscale.com/admin/dns), puis recollez la ligne.
 - **« Installation injoignable » en collant un code :** l'une des deux adresses n'est pas accessible d'Internet. Essayez-les depuis un téléphone en 4G.
 - **« L'horloge d'une des deux installations est fausse » :** `sudo timedatectl set-ntp true`.
+- **« Le port … est déjà utilisé » :** ajoutez ` -s -- --port 8590` à la fin de la ligne d'installation.
 - **« permission denied » avec docker :** mettez `sudo` devant la commande.
 
 ## Vos responsabilités
