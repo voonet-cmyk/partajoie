@@ -11,7 +11,7 @@ import { labelsPdf, sharePdf, SIZES, MARGIN_MM } from './pdf.js';
 const view = () => document.getElementById('view');
 let cleanup = null;
 let formPhoto = null; // { blob, remove }
-const ui = { q: '', kind: '', circle: '', cat: '', mine: false, filters: false };
+const ui = { q: '', kind: '', circle: '', cat: '', mine: false, filters: false, list: localStorage.getItem('partage.vue') === 'liste' };
 
 // ---------- Aides générales ----------
 
@@ -460,7 +460,7 @@ function viewHome() {
     : '';
   const chips = [['', '✨', 'Tout'], ['give', '🎁', 'Dons'], ['lend', '🔁', 'Prêts'], ['sell', '🏷️', 'Ventes'], ['service', '🤝', 'Services']]
     .map(([k, i, l]) => `<button class="chip c-${k || 'all'} ${ui.kind === k ? 'on' : ''}" data-act="kind" data-kind="${k}" aria-pressed="${ui.kind === k}"><span aria-hidden="true">${i}</span> ${l}</button>`).join('');
-  const active = [ui.circle, ui.cat, ui.mine].filter(Boolean).length;
+  const active = [ui.circle, ui.mine].filter(Boolean).length;
   setView(`<div class="page home">
     <div id="welcome"></div>
     <div class="searchrow">
@@ -468,10 +468,16 @@ function viewHome() {
       <button class="btn filterbtn ${ui.filters || active ? 'on' : ''}" data-act="filters" aria-expanded="${ui.filters}" aria-label="Filtres">☰<span>Filtres</span>${active ? `<b>${active}</b>` : ''}</button>
     </div>
     <div class="chips" role="group" aria-label="Type">${chips}</div>
+    <div class="viewrow">
+      <select data-filter="cat" class="${ui.cat ? 'on' : ''}" aria-label="Catégorie"><option value="">Toutes catégories</option>${CATEGORIES
+        .map((c) => `<option ${ui.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="-" ${ui.cat === '-' ? 'selected' : ''}>Sans catégorie</option></select>
+      <div class="viewswitch" role="group" aria-label="Affichage">
+        <button type="button" data-act="view" data-view="galerie" aria-pressed="${!ui.list}" aria-label="Galerie" title="Galerie"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></button>
+        <button type="button" data-act="view" data-view="liste" aria-pressed="${ui.list}" aria-label="Liste" title="Liste"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h4v3H4zM10 5h10v3H10zM4 10.5h4v3H4zM10 10.5h10v3H10zM4 16h4v3H4zM10 16h10v3H10z"/></svg></button>
+      </div>
+    </div>
     <div class="filters panel" ${ui.filters ? '' : 'hidden'}>
       ${circleSel}
-      <select data-filter="cat" aria-label="Catégorie"><option value="">Toutes catégories</option>${CATEGORIES
-        .map((c) => `<option ${ui.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <label class="check"><input type="checkbox" data-filter="mine" ${ui.mine ? 'checked' : ''}> Mes objets seulement</label>
       ${active ? '<button class="btn small" data-act="filters-clear">Tout effacer</button>' : ''}
     </div>
@@ -509,7 +515,7 @@ function refreshList() {
     if (!ui.mine && d.status === 'gone') return false;
     if (ui.mine && !isMine(d)) return false;
     if (ui.kind && d.kind !== ui.kind) return false;
-    if (ui.cat && d.category !== ui.cat) return false;
+    if (ui.cat && (d.category || '-') !== ui.cat) return false;
     if (ui.circle && !e.dbs.includes(ui.circle)) return false;
     if (q && !`${d.title} ${d.author || ''} ${d.isbn || ''} ${d.description || ''} ${d.category || ''} ${d.ownerName || ''}`.toLowerCase().includes(q)) return false;
     return true;
@@ -530,7 +536,7 @@ function refreshList() {
     ? `<p class="right"><button class="btn small" data-act="print-all">🖨️ Imprimer les étiquettes QR</button></p>`
     : '';
   const head = `<h2 class="listhead">${ui.mine ? 'Mes objets' : 'À partager près de chez toi'} <span>${items.length}</span></h2>`;
-  const html = head + printBtn + `<ul class="cards">${items.map(cardHtml).join('')}</ul>`;
+  const html = head + printBtn + (ui.list ? `<ul class="lines">${items.map(lineHtml).join('')}</ul>` : `<ul class="cards">${items.map(cardHtml).join('')}</ul>`);
   if (box.shown === html) return; // rien de neuf
   box.shown = html;
   box.innerHTML = html;
@@ -539,6 +545,17 @@ function refreshList() {
 
 const isNew = (d) => d.createdAt && Date.now() - Date.parse(d.createdAt) < 7 * 86400_000;
 const knownKind = (k) => (Object.hasOwn(KINDS, k) ? k : 'other');
+
+// Le même objet, en affichage liste.
+function lineHtml(e) {
+  const d = e.doc;
+  const price = d.kind === 'sell' && d.price !== null && d.price !== undefined && d.price !== '' ? `<b class="price">${fmtPrice(d.price)}</b>` : '';
+  return `<li><a class="line kind-${knownKind(d.kind)}" href="${itemHref(e.id)}">
+    ${photoBox(e, 'thumb mini')}
+    <span class="line-body"><strong>${esc(d.title)}</strong><span class="muted">${isMine(d) ? 'Toi' : esc(d.ownerName || '')}${d.category ? ` · ${esc(d.category)}` : ''}</span></span>
+    <span class="line-end"><span class="tag">${esc(KINDS[knownKind(d.kind)] ? KINDS[d.kind].label : d.kind)}</span>${d.status !== 'available' ? statusBadge(d) : price}</span>
+  </a></li>`;
+}
 
 function cardHtml(e) {
   const d = e.doc;
@@ -1524,6 +1541,11 @@ async function guarded(fn) {
 const actions = {
   kind(el) {
     ui.kind = el.dataset.kind;
+    viewHome();
+  },
+  view(el) {
+    ui.list = el.dataset.view === 'liste';
+    localStorage.setItem('partage.vue', el.dataset.view);
     viewHome();
   },
   filters() {

@@ -17,7 +17,8 @@ const sections = [
   ['📦', 'Ajouter un objet', `
     <p>Touchez <strong>＋</strong>, choisissez « à donner », « à prêter », « à vendre » ou « service », puis remplissez la fiche. Une photo aide beaucoup !</p>
     <p><strong>Un livre ?</strong> Scannez le code-barres au dos : le titre, l'auteur et la couverture se remplissent souvent tout seuls.</p>
-    <p>Pour retrouver vos objets, cochez « Mes objets » sur la page d'accueil.</p>`],
+    <p>Pour retrouver vos objets, touchez ☰ sur la page d'accueil et cochez « Mes objets seulement ».</p>
+    <p>Sur l'accueil, vous pouvez aussi choisir une catégorie, et afficher les objets en galerie ou en liste.</p>`],
   ['🙋', "Demander l'objet de quelqu'un", `
     <ol>
       <li>Ouvrez sa fiche et envoyez une demande avec un petit message.</li>

@@ -24,6 +24,7 @@ Dans l'appli, les utilisateurs s'appellent des **Réutiles**, et les cercles (ou
 
 ### Les objets
 - À donner, à prêter, à vendre, ou un service, avec photo, catégorie et état. Les ventes se règlent **de la main à la main**.
+- Recherche, filtres (type, catégorie, cercle) et affichage en galerie ou en liste.
 - **Livres** : scannez le code-barres, l'appli cherche le titre, l'auteur et la couverture.
 - **Étiquettes QR** : une par objet, ou des planches A4 à imprimer d'avance (24 à 140 étiquettes). Scanner l'étiquette ouvre la fiche. On peut en changer.
 
