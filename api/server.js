@@ -145,6 +145,12 @@ function assertDbName(db) {
   if (!/^c_[a-z0-9]{16}$/.test(db)) throw new HttpError(404, 'Groupe introuvable.');
 }
 
+// Lecture sûre de la liste des membres : sans cela, l'identifiant « constructor » (propriété native
+// de tout objet JavaScript) passerait pour membre de tous les groupes.
+const memberOf = (circle, name) =>
+  circle.members && Object.hasOwn(circle.members, name) ? circle.members[name] : undefined;
+const RESERVED_NAMES = new Set(['constructor', 'admin', (process.env.COUCHDB_USER || 'admin').toLowerCase()]);
+
 const userDocId = (name) => `org.couchdb.user:${name}`;
 
 async function readBody(req) {
@@ -189,6 +195,7 @@ async function createUser({ username, password, displayName }) {
   if (!/^[a-z0-9][a-z0-9_.-]{2,29}$/.test(username)) {
     throw new HttpError(400, "Identifiant : 3 à 30 caractères (minuscules, chiffres, . _ -).");
   }
+  if (RESERVED_NAMES.has(username)) throw new HttpError(409, 'Cet identifiant est déjà pris.');
   if (String(password).length < 8 || String(password).length > 200) {
     throw new HttpError(400, 'Mot de passe : 8 caractères minimum.');
   }
@@ -257,7 +264,7 @@ async function applyCircle(circle) {
   }
   const existing = await listDocs(db, 'member:');
   for (const d of existing) {
-    if (!circle.members[d.name]) await deleteDoc(db, d._id);
+    if (!memberOf(circle, d.name)) await deleteDoc(db, d._id);
   }
 }
 
@@ -270,7 +277,7 @@ async function getCircle(db) {
 
 async function requireMember(db, username) {
   const circle = await getCircle(db);
-  const m = circle.members[username];
+  const m = memberOf(circle, username);
   if (!m) throw new HttpError(404, 'Groupe introuvable.');
   return { circle, member: m };
 }
@@ -306,7 +313,7 @@ async function createCircle(user, name, description) {
 async function addMember(db, user, invitedBy) {
   const circle = await upsert(APP_DB, circleDocId(db), (c) => {
     if (!c) throw new HttpError(404, 'Groupe introuvable.');
-    if (c.members[user.name]) return null;
+    if (memberOf(c, user.name)) return null;
     c.members[user.name] = {
       displayName: user.displayName,
       role: 'member',
@@ -322,7 +329,7 @@ async function addMember(db, user, invitedBy) {
 async function removeMember(db, username) {
   const circle = await upsert(APP_DB, circleDocId(db), (c) => {
     if (!c) throw new HttpError(404, 'Groupe introuvable.');
-    if (!c.members[username]) return null;
+    if (!memberOf(c, username)) return null;
     delete c.members[username];
     return c;
   });
@@ -331,7 +338,7 @@ async function removeMember(db, username) {
 }
 
 function circleSummary(circle, username) {
-  const me = circle.members[username];
+  const me = memberOf(circle, username);
   return {
     db: circle.db,
     name: circle.name,
@@ -345,7 +352,7 @@ function circleSummary(circle, username) {
 
 async function circlesOf(username) {
   const all = await listDocs(APP_DB, 'circle:');
-  return all.filter((c) => c.members && c.members[username]);
+  return all.filter((c) => memberOf(c, username));
 }
 
 // ---------- Invitations ----------
@@ -588,7 +595,7 @@ route('POST', /^\/api\/join$/, async (ctx) => {
   const inv = await findInvite(ctx.body.code);
   if (!inv.circle) throw new HttpError(400, "Cette invitation ne concerne aucun groupe.");
   const circle = await getCircle(inv.circle);
-  if (circle.members[user.name]) return { ok: true, circle: circleSummary(circle, user.name), already: true };
+  if (memberOf(circle, user.name)) return { ok: true, circle: circleSummary(circle, user.name), already: true };
   await consumeInvite(inv.code);
   const updated = await addMember(inv.circle, user, inv.createdBy);
   return { ok: true, circle: circleSummary(updated, user.name) };
@@ -672,7 +679,7 @@ route('POST', /^\/api\/circles\/(c_[a-z0-9]+)\/invites$/, async (ctx, db) => {
 route('DELETE', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.-]+)$/, async (ctx, db, target) => {
   const user = await currentUser(ctx.req);
   const { circle, member } = await requireMember(db, user.name);
-  if (!circle.members[target]) throw new HttpError(404, 'Réutile introuvable.');
+  if (!memberOf(circle, target)) throw new HttpError(404, 'Réutile introuvable.');
   const self = target === user.name;
   if (!self && member.role !== 'admin') throw new HttpError(403, "Réservé aux administrateurs du groupe.");
   const admins = Object.values(circle.members).filter((m) => m.role === 'admin').length;
@@ -692,7 +699,7 @@ route('POST', /^\/api\/circles\/(c_[a-z0-9]+)\/members\/([a-z0-9_.-]+)\/role$/, 
   await requireAdmin(db, user.name);
   const role = ctx.body.role === 'admin' ? 'admin' : 'member';
   const updated = await upsert(APP_DB, circleDocId(db), (c) => {
-    if (!c.members[target]) throw new HttpError(404, 'Réutile introuvable.');
+    if (!memberOf(c, target)) throw new HttpError(404, 'Réutile introuvable.');
     c.members[target].role = role;
     if (!Object.values(c.members).some((m) => m.role === 'admin')) {
       throw new HttpError(409, 'Il faut au moins un administrateur.');

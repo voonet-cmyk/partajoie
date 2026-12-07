@@ -494,7 +494,7 @@ function viewItem(id) {
 
 function requestHtml(r, forOwner) {
   const d = r.doc;
-  const label = { pending: 'En attente', accepted: 'Acceptée', declined: 'Refusée' }[d.status] || d.status;
+  const label = { pending: 'En attente', accepted: 'Acceptée', declined: 'Refusée' }[d.status] || esc(d.status);
   let actions = '';
   if (forOwner && d.status === 'pending') {
     actions = `<form data-form="answer" data-id="${esc(r.id)}" class="stack">
@@ -504,7 +504,7 @@ function requestHtml(r, forOwner) {
   } else if (!forOwner && d.status === 'pending') {
     actions = `<button class="btn small" data-act="req-delete" data-id="${esc(r.id)}">Annuler ma demande</button>`;
   }
-  return `<div class="panel req ${d.status}">
+  return `<div class="panel req ${esc(d.status)}">
     <p><strong>${esc(forOwner ? d.fromName : 'Ma demande')}</strong> · <span class="badge">${label}</span> <span class="muted">${fmtShort(d.createdAt)}</span></p>
     ${d.message ? `<p>${esc(d.message)}</p>` : ''}
     ${d.reply ? `<p class="reply">↳ ${esc(d.reply)}</p>` : ''}

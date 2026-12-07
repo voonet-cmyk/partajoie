@@ -33,15 +33,16 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
     }
     var isGift = doc.kind === 'gift';
     // true si un champ hors de la liste autorisée a changé
+    // (_revisions : historique ajouté par CouchDB lui-même, différent à chaque écriture)
     var changedOutside = function (a, b, allowed) {
       var k;
       for (k in a) {
-        if (!allowed[k] && a[k] !== b[k]) {
+        if (k !== '_revisions' && !allowed[k] && a[k] !== b[k]) {
           return true;
         }
       }
       for (k in b) {
-        if (!allowed[k] && a[k] !== b[k]) {
+        if (k !== '_revisions' && !allowed[k] && a[k] !== b[k]) {
           return true;
         }
       }
