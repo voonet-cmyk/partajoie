@@ -134,13 +134,84 @@ function emptyDb() {
   return { items: [], loans: [], requests: [], members: [], meta: null };
 }
 
-export async function openCircle(db) {
-  if (locals[db]) return;
-  const local = new PouchDB('partage_' + db);
-  locals[db] = local;
+// Safari en navigation privée refuse les fichiers (Blob) dans IndexedDB. PouchDB le teste à l'ouverture, mais ce refus
+// annule sa transaction et il attend ensuite sans fin. On fait donc l'essai nous-mêmes, à part : si c'est refusé, on fait
+// échouer le test de PouchDB proprement, et il range les photos sous forme de texte.
+let blobCheck = null;
+function prepareStorage() {
+  blobCheck ||= new Promise((resolve) => {
+    const name = 'partage_essai';
+    let idb = null;
+    const done = (ok) => {
+      if (idb) idb.close();
+      try {
+        indexedDB.deleteDatabase(name);
+      } catch {
+        /* sans importance */
+      }
+      resolve(ok);
+    };
+    try {
+      const open = indexedDB.open(name, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('s');
+      open.onerror = () => done(true); // stockage absent : openCircle le dira
+      open.onsuccess = () => {
+        idb = open.result;
+        try {
+          const tx = idb.transaction('s', 'readwrite');
+          tx.oncomplete = () => done(true);
+          tx.onabort = () => done(false);
+          tx.objectStore('s').put(new Blob(['']), 'k');
+        } catch {
+          done(false);
+        }
+      };
+    } catch {
+      done(true);
+    }
+  }).then((ok) => {
+    if (ok) return;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'detect-blob-support') throw new Error('Blob refusé par ce navigateur');
+      return put.apply(this, args);
+    };
+  });
+  return blobCheck;
+}
+
+function withTimeout(promise, ms, message) {
+  let t;
+  return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new Error(message)), ms); })]).finally(() => clearTimeout(t));
+}
+
+const opening = {};
+export function openCircle(db) {
+  if (locals[db]) return opening[db];
+  opening[db] = doOpenCircle(db);
+  return opening[db];
+}
+
+async function doOpenCircle(db) {
+  const bad = "Ce navigateur ne laisse pas Partajoie enregistrer ses données. Fermez l'onglet et réessayez, hors navigation privée.";
+  let local = null;
   perDb[db] = emptyDb();
-  await reload(db);
-  startSync(db, local);
+  locals[db] = true; // réservé, pendant la préparation
+  try {
+    await withTimeout(prepareStorage(), 5000, bad);
+    if (locals[db] !== true) return; // cercle fermé entre-temps
+    local = new PouchDB('partage_' + db);
+    locals[db] = local;
+    await withTimeout(reload(db), 15000, bad);
+  } catch (e) {
+    // Ne pas laisser un cercle à moitié ouvert : il resterait vide pour toujours.
+    if (locals[db] === local || locals[db] === true) {
+      delete locals[db];
+      delete perDb[db];
+    }
+    throw e.message === bad ? e : new Error(bad, { cause: e });
+  }
+  if (locals[db] === local) startSync(db, local);
 }
 
 function startSync(db, local) {
@@ -210,7 +281,7 @@ export async function closeCircle(db, destroy) {
   delete locals[db];
   delete perDb[db];
   delete syncState[db];
-  if (local) {
+  if (local && local !== true) {
     try {
       if (destroy) await local.destroy();
       else await local.close();
@@ -228,7 +299,7 @@ function scheduleReload(db) {
 
 async function reload(db) {
   const local = locals[db];
-  if (!local) return;
+  if (!local || local === true) return;
   const res = await local.allDocs({ include_docs: true });
   const out = emptyDb();
   for (const row of res.rows) {

@@ -1,5 +1,6 @@
 // Point d'entrée : démarrage, routage, service worker.
 import * as S from './store.js';
+import { toast } from './util.js';
 import { route, onStoreChange, bindEvents, go } from './views.js';
 
 async function boot() {
@@ -16,6 +17,7 @@ async function boot() {
     await S.loadSession();
   } catch (e) {
     console.warn('Session indisponible', e);
+    if (S.state.me) toast(e.message, 'err');
   }
   if (!S.state.me && !/^#\/(login|signup|join|help|forgot)/.test(location.hash)) {
     if (location.hash && location.hash !== '#/') sessionStorage.setItem('partage.after', location.hash);
