@@ -247,12 +247,17 @@ dialog h2 { margin-top: 0; }
 
 /* Impression des étiquettes */
 #print-area { display: none; }
+@page { size: A4; margin: 0; }
 @media print {
   body.printing > *:not(#print-area) { display: none !important; }
-  body.printing #print-area { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8mm; padding: 8mm; }
   body.printing { background: #fff; color: #000; }
-  .label { border: 1px dashed #888; padding: 4mm; text-align: center; break-inside: avoid; font-size: 10pt; }
-  .label svg { width: 38mm; height: 38mm; display: block; margin: 0 auto 2mm; }
+  body.printing #print-area { display: block; }
+  .a4 { display: grid; width: 210mm; height: 296.5mm; overflow: hidden; break-after: page; line-height: 1.15; }
+  .a4:last-child { break-after: auto; }
+  .label { display: flex; flex-direction: column; align-items: center; min-width: 0; overflow: hidden; border: 0.2mm dashed #bbb; text-align: center; }
+  .label > div { flex: none; margin-bottom: 0.2em; }
+  .label svg { display: block; width: 100%; height: 100%; }
+  .label strong, .label span { max-width: 96%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* Livres et scan de codes-barres */
@@ -271,12 +276,6 @@ dialog h2 { margin-top: 0; }
 .labelbox p { margin: 4px 0 8px; }
 .rowbtns { display: flex; gap: 6px; flex: none; }
 .row .btn.small.primary { white-space: nowrap; }
-@media print {
-  body.printing #print-area.sheet { grid-template-columns: repeat(3, 1fr); gap: 4mm; }
-  body.printing #print-area.sheet.small { grid-template-columns: repeat(5, 1fr); gap: 3mm; padding: 6mm; }
-  #print-area.sheet .label { padding: 2mm; font-size: 8pt; }
-  #print-area.sheet.small .label svg { width: 28mm; height: 28mm; }
-}
 
 .linkline { word-break: break-all; font-size: .85rem; }
 

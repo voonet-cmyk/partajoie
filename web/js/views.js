@@ -6,7 +6,7 @@ import {
 import { startCamera } from './scanner.js';
 import { helpHtml } from './help.js';
 import { renderInstall, install, installLater, installHelp, ios } from './install.js';
-import { labelsPdf, sharePdf } from './pdf.js';
+import { labelsPdf, sharePdf, SIZES, MARGIN_MM } from './pdf.js';
 
 const view = () => document.getElementById('view');
 let cleanup = null;
@@ -1249,34 +1249,64 @@ function viewLabels() {
     Ensuite, en ajoutant chaque objet, vous <strong>scannez son étiquette</strong> (bouton « Scanner une étiquette ») pour la lui attribuer.</p>
     <p class="muted">Chaque étiquette porte un numéro à 5 caractères. Une étiquette non utilisée peut être scannée par n'importe qui : elle propose simplement de créer un objet.</p>
     <form data-form="labels" class="stack">
-      <label>Nombre d'étiquettes<select name="n">${[12, 24, 48, 96].map((n) => `<option ${n === 24 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-      <label>Taille<select name="size"><option value="normal">Normale (3 par ligne)</option><option value="small">Petite (5 par ligne)</option></select></label>
+      ${sizeSelect()}
+      <label>Nombre de pages<select name="n">${[1, 2, 3, 4].map((n) => `<option>${n}</option>`).join('')}</select></label>
       <button class="btn primary" type="submit">🖨️ Imprimer la planche</button>
       ${ios ? '<p class="muted">Le menu Partager va s\'ouvrir : choisis <strong>Imprimer</strong>. Pas d\'imprimante ici ? Envoie-toi le PDF par mail, ou choisis « Enregistrer dans Fichiers ».</p>' : ''}
     </form>
   </div>`);
 }
 
-function printBlankLabels(n, size) {
-  const ids = Array.from({ length: n }, () => S.newLabelId());
-  if (ios) return sharePdf(labelsPdf(ids.map((id) => ({ url: itemUrl(id), text: `Partajoie · n° ${labelCode(id)}` })), size === 'small'), 'etiquettes-partajoie.pdf');
-  const area = ensurePrintArea();
-  area.className = size === 'small' ? 'sheet small' : 'sheet';
-  area.innerHTML = ids.map((id) => `<div class="label">${qrSvg(itemUrl(id))}<div class="muted">Partajoie · n° <strong>${esc(labelCode(id))}</strong></div></div>`).join('');
-  startPrint();
-}
-
 // ---------- Impression d'étiquettes ----------
 
-function ensurePrintArea() {
+const SIZE_KEY = 'partage.labelSize';
+const savedSize = () => {
+  const k = localStorage.getItem(SIZE_KEY);
+  return Object.hasOwn(SIZES, k) ? k : 'moyenne';
+};
+
+function sizeSelect() {
+  const cur = savedSize();
+  const opt = ([k, z]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${z.label} : QR de ${z.qr} mm, ${z.cols * z.rows} par page</option>`;
+  return `<label>Taille<select name="size">${Object.entries(SIZES).map(opt).join('')}</select></label>`;
+}
+
+function printBlankLabels(pages, size) {
+  const n = pages * SIZES[size].cols * SIZES[size].rows;
+  return printSheet(Array.from({ length: n }, () => S.newLabelId()).map((id) => ({ url: itemUrl(id), text: `n° ${labelCode(id)}` })), size);
+}
+
+function printLabels(entries, size) {
+  return printSheet(entries.map((e) => ({ url: itemUrl(S.labelOf(e)), title: e.doc.title, text: `${e.doc.ownerName} · n° ${labelCode(S.labelOf(e))}` })), size);
+}
+
+// Demande la taille, puis imprime les étiquettes de ces objets.
+function askPrint(ids) {
+  dialog(`<form class="stack" data-form="print-items" data-ids="${esc(ids.join(' '))}">
+    <h2>Imprimer ${ids.length > 1 ? `${ids.length} étiquettes` : "l'étiquette"}</h2>
+    ${sizeSelect()}
+    <button class="btn primary" type="submit">🖨️ Imprimer</button>
+    <button class="btn" type="button" data-act="close">Annuler</button></form>`);
+}
+
+// Sur iPhone et iPad, l'impression d'une page web n'est pas fiable (surtout depuis l'écran d'accueil) : on passe par un PDF.
+function printSheet(labels, size) {
+  localStorage.setItem(SIZE_KEY, size);
+  const z = SIZES[size];
+  if (ios) return sharePdf(labelsPdf(labels, z), 'etiquettes-partajoie.pdf');
   let area = document.getElementById('print-area');
   if (!area) {
     area = document.createElement('div');
     area.id = 'print-area';
     document.body.appendChild(area);
   }
-  area.className = '';
-  return area;
+  const per = z.cols * z.rows;
+  let html = '';
+  for (let i = 0; i < labels.length; i += per) {
+    html += `<div class="a4" style="padding:${MARGIN_MM}mm;grid-template:repeat(${z.rows},minmax(0,1fr))/repeat(${z.cols},minmax(0,1fr));font-size:${z.font}pt">${labels.slice(i, i + per).map((l) => `<div class="label" style="padding-top:${z.pad}mm"><div style="width:${z.qr}mm;height:${z.qr}mm">${qrSvg(l.url, z.level, 0)}</div>${l.title ? `<strong>${esc(l.title)}</strong>` : ''}<span>${esc(l.text)}</span></div>`).join('')}</div>`;
+  }
+  area.innerHTML = html;
+  startPrint();
 }
 
 function startPrint() {
@@ -1291,17 +1321,6 @@ function startPrint() {
   // Certains mobiles ne signalent pas la fin de l'impression : le prochain toucher rétablit l'écran.
   setTimeout(() => document.addEventListener('pointerdown', done, true), 1500);
   setTimeout(() => window.print(), 100);
-}
-
-// Sur iPhone et iPad, l'impression d'une page web n'est pas fiable (surtout depuis l'écran d'accueil) : on passe par un PDF.
-function printLabels(entries) {
-  if (ios) {
-    const labels = entries.map((e) => ({ url: itemUrl(S.labelOf(e)), title: e.doc.title, text: `${e.doc.ownerName} · n° ${labelCode(S.labelOf(e))}` }));
-    return sharePdf(labelsPdf(labels, false), 'etiquettes-partajoie.pdf');
-  }
-  const area = ensurePrintArea();
-  area.innerHTML = entries.map((e) => `<div class="label">${qrSvg(itemUrl(S.labelOf(e)))}<div><strong>${esc(e.doc.title)}</strong><br>${esc(e.doc.ownerName)} · n° ${esc(labelCode(S.labelOf(e)))}</div></div>`).join('');
-  startPrint();
 }
 
 // ---------- Lecture d'une étiquette QR ----------
@@ -1547,11 +1566,11 @@ const actions = {
     toast('Objet supprimé.');
     go('#/');
   }),
-  print: (el) => printLabels([S.getItem(el.dataset.id)]),
+  print: (el) => askPrint([el.dataset.id]),
   'print-all': () => {
     const mine = S.allItems().filter((e) => isMine(e.doc) && e.doc.status !== 'gone');
     if (!mine.length) return toast('Aucun objet à imprimer.');
-    printLabels(mine);
+    askPrint(mine.map((e) => e.id));
   },
   'req-delete': (el) => guarded(async () => {
     await S.removeRequest(el.dataset.id);
@@ -1660,8 +1679,14 @@ const actions = {
 // ---------- Formulaires ----------
 
 const forms = {
+  async 'print-items'(f) {
+    const entries = f.dataset.ids.split(' ').map((id) => S.getItem(id)).filter(Boolean);
+    const size = f.elements['size'].value;
+    f.closest('dialog')?.close();
+    await printLabels(entries, size);
+  },
   async labels(f) {
-    await printBlankLabels(Number(f.n.value), f.size.value);
+    await printBlankLabels(Number(f.n.value), f.elements['size'].value);
   },
   async give(f) {
     const itemId = f.elements['objet'].value;

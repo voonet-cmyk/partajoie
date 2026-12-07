@@ -3,7 +3,18 @@
 
 const W = 595.28;
 const H = 841.89;
-const MARGIN = 28;
+const MM = 72 / 25.4;
+export const MARGIN_MM = 10;
+const MARGIN = MARGIN_MM * MM;
+
+// Une planche remplit une page A4. qr, pad : millimètres ; font : points. Marge d'erreur du QR code plus faible sur
+// les plus petites : ses carrés sont plus gros, donc plus faciles à lire.
+export const SIZES = {
+  grande: { label: 'Grande', cols: 4, rows: 6, qr: 33, pad: 3, font: 9, level: 'M' },
+  moyenne: { label: 'Moyenne', cols: 6, rows: 8, qr: 24, pad: 2.5, font: 7, level: 'M' },
+  petite: { label: 'Petite', cols: 8, rows: 12, qr: 16, pad: 2, font: 5.5, level: 'L' },
+  mini: { label: 'Mini', cols: 10, rows: 14, qr: 13, pad: 2, font: 4.5, level: 'L' },
+};
 
 // Helvetica de base : caractères Windows-1252. Les autres (emojis…) sont retirés.
 const EXTRA = { '€': 0x80, '…': 0x85, Œ: 0x8c, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '–': 0x96, '—': 0x97, œ: 0x9c, Ÿ: 0x9f };
@@ -35,8 +46,8 @@ function textAt(text, size, bold, cx, y, max) {
   return `BT /F${bold ? 2 : 1} ${size} Tf ${num(x)} ${num(y)} Td (${encode(t).replace(/[\\()]/g, '\\$&')}) Tj ET\n`;
 }
 
-function qrAt(url, x, y, side) {
-  const q = qrcode(0, 'M');
+function qrAt(url, x, y, side, level) {
+  const q = qrcode(0, level);
   q.addData(url);
   q.make();
   const n = q.getModuleCount();
@@ -54,28 +65,28 @@ function qrAt(url, x, y, side) {
   return s + 'f Q\n';
 }
 
-// labels : [{ url, title, text }] ; small : 5 par ligne au lieu de 3.
-export function labelsPdf(labels, small) {
-  const cols = small ? 5 : 3;
-  const side = small ? 76 : 108; // QR code, en points (27 ou 38 mm)
+// labels : [{ url, title, text }] ; sz : une entrée de SIZES.
+export function labelsPdf(labels, sz) {
+  const { cols, rows, font: size } = sz;
+  const side = sz.qr * MM;
+  const pad = sz.pad * MM;
   const cw = (W - 2 * MARGIN) / cols;
-  const ch = side + (small ? 34 : 46);
-  const rows = Math.floor((H - 2 * MARGIN) / ch);
-  const size = small ? 7 : 9;
+  const ch = (H - 2 * MARGIN) / rows;
   const pages = [];
   labels.forEach((l, i) => {
     const k = i % (cols * rows);
-    if (k === 0) pages.push('0.6 G 0.5 w [3 3] 0 d\n');
+    if (k === 0) pages.push('0.7 G 0.4 w [2 3] 0 d\n');
     const x = MARGIN + (k % cols) * cw;
     const top = H - MARGIN - Math.floor(k / cols) * ch;
-    let s = `${num(x + 2)} ${num(top - ch + 2)} ${num(cw - 4)} ${num(ch - 4)} re S\n`;
-    s += qrAt(l.url, x + (cw - side) / 2, top - 10 - side, side);
-    let y = top - 10 - side - size - 4;
+    // Un seul trait de coupe entre deux étiquettes.
+    let s = `${num(x)} ${num(top - ch)} ${num(cw)} ${num(ch)} re S\n`;
+    s += qrAt(l.url, x + (cw - side) / 2, top - pad - side, side, sz.level);
+    let y = top - pad - side - size * 1.25;
     if (l.title) {
-      s += textAt(l.title, size, true, x + cw / 2, y, cw - 12);
-      y -= size + 2;
+      s += textAt(l.title, size, true, x + cw / 2, y, cw - 4);
+      y -= size * 1.15;
     }
-    s += textAt(l.text, size, false, x + cw / 2, y, cw - 12);
+    s += textAt(l.text, size, false, x + cw / 2, y, cw - 4);
     pages[pages.length - 1] += s;
   });
 

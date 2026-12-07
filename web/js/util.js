@@ -83,12 +83,12 @@ export function toast(msg, kind = '') {
 
 // ---------- QR codes ----------
 
-export function qrSvg(text) {
+export function qrSvg(text, level = 'M', margin = 2) {
   // eslint-disable-next-line no-undef
-  const qr = qrcode(0, 'M');
+  const qr = qrcode(0, level);
   qr.addData(text);
   qr.make();
-  return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  return qr.createSvgTag({ cellSize: 4, margin, scalable: true });
 }
 
 // ---------- Photos ----------
