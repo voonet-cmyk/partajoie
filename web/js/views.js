@@ -154,7 +154,12 @@ function updateChrome(name) {
     dot.textContent = s === 'offline' ? 'Hors ligne' : '';
   }
   const av = document.getElementById('avatar');
-  if (av && S.state.me) av.textContent = S.state.me.displayName.slice(0, 1).toUpperCase();
+  if (av && S.state.me) {
+    av.textContent = S.state.me.displayName.slice(0, 1).toUpperCase();
+    const n = S.state.resets.length;
+    av.dataset.n = n || '';
+    av.setAttribute('aria-label', n ? `Mon compte (${n} mot de passe à réinitialiser)` : 'Mon compte');
+  }
   document.querySelectorAll('.bottomnav a').forEach((a) => {
     const n = a.dataset.nav;
     a.classList.toggle('on', n === name || (n === 'circles' && name === 'circle'));
@@ -191,7 +196,7 @@ export async function route() {
     }
   });
   const name = parts[0] || '';
-  const open = ['login', 'signup', 'join', 'help'];
+  const open = ['login', 'signup', 'join', 'help', 'forgot'];
   if (!S.state.me && !open.includes(name)) {
     sessionStorage.setItem('partage.after', location.hash);
     return go('#/login');
@@ -200,6 +205,7 @@ export async function route() {
     if (name === 'login') return await viewLogin();
     if (name === 'signup') return await viewSignup(parts[1]);
     if (name === 'join') return await viewJoin(parts[1]);
+    if (name === 'forgot') return viewForgot();
     if (name === 'help' && !S.state.me) return bare(helpHtml(false));
     shell();
     updateChrome(name);
@@ -259,7 +265,78 @@ async function viewLogin() {
         <button class="btn primary" type="submit">Se connecter</button>
       </form>
       <p class="center"><a href="#/signup">J'ai un code d'invitation</a></p>
+      <p class="center"><a href="#/forgot">Mot de passe oublié ?</a></p>
     </div>`);
+}
+
+// ---------- Mot de passe oublié ----------
+
+const RESET_KEY = 'partage.reset';
+function savedReset() {
+  try {
+    const r = JSON.parse(localStorage.getItem(RESET_KEY) || 'null');
+    return r && Date.now() - r.at < 4 * 86400_000 ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+function viewForgot() {
+  const r = savedReset();
+  if (!r) {
+    return bare(`<div class="auth">
+      <h1>Mot de passe oublié</h1>
+      <p class="lead">La personne qui héberge cette appli devra confirmer que c'est bien vous.</p>
+      <form data-form="forgot" class="stack">
+        <label>Votre identifiant<input name="username" autocomplete="username" autocapitalize="none" required></label>
+        <button class="btn primary" type="submit">Faire une demande</button>
+      </form>
+      <p class="center"><a href="#/login">Retour à la connexion</a></p>
+    </div>`);
+  }
+  bare(`<div class="auth">
+    <h1>Demande envoyée</h1>
+    <p class="notice callout">📞 <strong>Appelle ${esc(r.contact || 'la personne qui héberge cette appli')} pour faire valider ce changement</strong>, et donne-lui ce code :</p>
+    <p class="center"><strong class="code">${esc(r.code.slice(0, 3))} ${esc(r.code.slice(3))}</strong></p>
+    <p class="notice" id="resetState" aria-live="polite">⏳ En attente de validation…</p>
+    <p class="muted">Ensuite, tu choisiras ton nouveau mot de passe ici, sur cet appareil. Tu peux fermer l'appli et revenir plus tard par « Mot de passe oublié ? ».</p>
+    <p class="center"><button class="btn small" data-act="reset-restart">Recommencer</button> <a class="btn small" href="#/login">Retour</a></p>
+  </div>`);
+  let timer = null;
+  let stopped = false;
+  cleanup = () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+  const check = async () => {
+    let status = 'pending';
+    try {
+      status = (await api('POST', '/reset/status', { token: r.token })).status;
+    } catch {
+      /* hors ligne : on réessaiera */
+    }
+    if (stopped) return;
+    if (status === 'approved') return viewNewPassword();
+    if (status === 'closed') {
+      localStorage.removeItem(RESET_KEY);
+      document.getElementById('resetState').textContent = '❌ Cette demande a été refusée ou a expiré.';
+      return;
+    }
+    timer = setTimeout(check, 5000);
+  };
+  check();
+}
+
+function viewNewPassword() {
+  bare(`<div class="auth">
+    <h1>Nouveau mot de passe</h1>
+    <p class="notice">✅ Votre demande a été validée.</p>
+    <form data-form="reset-finish" class="stack">
+      <label>Nouveau mot de passe<input name="p1" type="password" minlength="8" maxlength="200" autocomplete="new-password" required><small>8 caractères minimum.</small></label>
+      <label>Encore une fois<input name="p2" type="password" minlength="8" maxlength="200" autocomplete="new-password" required></label>
+      <button class="btn primary" type="submit">Enregistrer</button>
+    </form>
+  </div>`);
 }
 
 async function viewSignup(code) {
@@ -979,6 +1056,7 @@ function viewMe() {
   setView(`<div class="page">
     <h1>Mon compte</h1>
     <div class="panel"><strong>${esc(me.displayName)}</strong><br><span class="muted">Identifiant : ${esc(me.login || me.name)}</span></div>
+    ${me.serverAdmin ? '<div id="resets"></div>' : ''}
     <h2>Changer de mot de passe</h2>
     <form data-form="password" class="stack">
       <label>Mot de passe actuel<input name="oldPassword" type="password" autocomplete="current-password" required></label>
@@ -991,6 +1069,29 @@ function viewMe() {
     <button class="btn danger" data-act="logout">Se déconnecter</button>
     <p class="muted">La déconnexion efface aussi les données stockées sur cet appareil.</p>
   </div>`);
+  if (me.serverAdmin) fillResets();
+}
+
+// Demandes de mot de passe oublié, pour le propriétaire de l'installation.
+async function fillResets() {
+  try {
+    await S.refreshResets();
+  } catch {
+    return; // hors ligne
+  }
+  const box = document.getElementById('resets');
+  if (!box || !S.state.resets.length) {
+    if (box) box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = `<h2>Mots de passe oubliés (${S.state.resets.length})</h2>
+    <p class="muted">Demandez à la personne, <strong>de vive voix ou par téléphone</strong>, le code à 6 caractères affiché sur son appareil. Si elle n'a rien demandé, refusez.</p>
+    ${S.state.resets.map((r) => `<form class="panel stack" data-form="reset-approve" data-user="${esc(r.user)}">
+      <div><strong>${esc(r.displayName)}</strong> <span class="muted">(${esc(r.login)}) · ${fmtDate(r.createdAt)}</span></div>
+      <label>Code donné par cette personne<input name="code" autocapitalize="characters" autocomplete="off" maxlength="9" required></label>
+      <div class="actions"><button class="btn primary" type="submit">Valider</button>
+      <button class="btn danger" type="button" data-act="reset-refuse" data-user="${esc(r.user)}" data-name="${esc(r.displayName)}">Refuser</button></div>
+    </form>`).join('')}`;
 }
 
 // ---------- Lots d'étiquettes vierges ----------
@@ -1326,6 +1427,17 @@ const actions = {
       /* annulé */
     }
   },
+  'reset-restart'() {
+    localStorage.removeItem(RESET_KEY);
+    route();
+  },
+  'reset-refuse': (el) => guarded(async () => {
+    if (!confirm(`Refuser la demande de ${el.dataset.name} ?`)) return;
+    await api('POST', '/admin/resets/refuse', { user: el.dataset.user });
+    toast('Demande refusée.');
+    await fillResets();
+    updateChrome('me');
+  }),
   'host-invite': (el) => guarded(async () => {
     const db = el.dataset.db;
     if (!confirm("La personne qui héberge l'autre installation aura une copie complète de ce groupe et en deviendra administratrice. Ne le proposez qu'à quelqu'un de confiance. Continuer ?")) return;
@@ -1406,6 +1518,26 @@ const forms = {
     const isbn = toIsbn13(f.elements['isbn'].value);
     if (!isbn) throw new Error("Ce n'est pas un ISBN valide.");
     go('#/isbn/' + isbn);
+  },
+  async forgot(f) {
+    const username = f.username.value.trim().toLowerCase();
+    const r = await api('POST', '/reset/request', { username });
+    localStorage.setItem(RESET_KEY, JSON.stringify({ token: r.token, code: r.code, contact: r.contact, at: Date.now() }));
+    route();
+  },
+  async 'reset-finish'(f) {
+    if (f.p1.value !== f.p2.value) throw new Error('Les deux mots de passe sont différents.');
+    const r = await api('POST', '/reset/finish', { token: (savedReset() || {}).token, newPassword: f.p1.value });
+    localStorage.removeItem(RESET_KEY);
+    await S.login(r.login, f.p1.value);
+    toast('Mot de passe changé.');
+    go('#/');
+  },
+  async 'reset-approve'(f) {
+    await api('POST', '/admin/resets/approve', { user: f.dataset.user, code: f.elements['code'].value });
+    toast('Validé : la personne peut choisir son nouveau mot de passe.');
+    await fillResets();
+    updateChrome('me');
   },
   async login(f) {
     await S.login(f.username.value, f.password.value);

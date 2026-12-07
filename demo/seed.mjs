@@ -79,7 +79,7 @@ for (const [k, [own, cs, kind, title, category, , , extra]] of Object.entries(it
   for (const c of cs) {
     await eventually(() => C[own].put(db[c], {
       _id: id('item', k), type: 'item', kind, title, category, description: '', condition: '', price: null, isbn: null, author: '', ...extra,
-      status: 'available', ownerId: C[own].name, ownerName: people[own].name, createdAt: day(100 - n), updatedAt: day(95 - n), hasPhoto: true,
+      status: 'available', ownerId: C[own].name, ownerName: people[own].name, createdAt: day(106 - n * 5), updatedAt: day(106 - n * 5), hasPhoto: true,
       _attachments: { photo: { content_type: 'image/jpeg', data: fs.readFileSync(`photos/${k}.jpg`).toString('base64') } },
     }));
   }

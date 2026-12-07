@@ -40,7 +40,7 @@ L'installateur pose quelques questions ; en cas de doute, appuyez sur Entrée. I
 2. Cliquez sur « créez le premier compte » et saisissez le code.
 3. Sur votre téléphone, ouvrez la même adresse et installez l'appli : menu du navigateur, « Installer l'application » (Android), ou Partager, « Sur l'écran d'accueil » (iPhone).
 
-**Notez bien votre mot de passe :** il n'y a pas encore de « mot de passe oublié ».
+**Mot de passe oublié ?** Les personnes inscrites chez vous passent par l'écran de connexion, et vous validez leur demande dans « Mon compte ». Pour le vôtre, dans le dossier `partajoie` : `docker compose exec api node reset-password.js votre-identifiant`.
 
 ## 3. Partager un groupe avec un voisin
 

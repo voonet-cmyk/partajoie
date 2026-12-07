@@ -727,6 +727,117 @@ route('POST', /^\/api\/me\/password$/, async (ctx) => {
   return { ok: true };
 });
 
+// ---------- Mot de passe oublié ----------
+//
+// 1. La personne fait une demande : son appareil reçoit un jeton secret, et elle un code à 6 caractères.
+// 2. Elle donne ce code de vive voix au propriétaire de l'installation, qui le saisit : c'est ce qui prouve
+//    que la demande vient bien d'elle, et pas de quelqu'un qui connaît seulement son identifiant.
+// 3. Son appareil peut alors choisir le nouveau mot de passe. Le propriétaire ne le connaît jamais.
+// La réponse est la même que le compte existe ou non.
+
+const RESET_PENDING = 3 * 86400_000;
+const RESET_APPROVED = 86400_000;
+const resetId = (token) => 'reset:' + crypto.createHash('sha256').update(String(token)).digest('hex');
+const resetAlive = (d) => (d.status === 'pending' && Date.now() - Date.parse(d.createdAt) < RESET_PENDING)
+  || (d.status === 'approved' && Date.now() - Date.parse(d.approvedAt) < RESET_APPROVED);
+
+// Demandes en cours. Les anciennes sont effacées au passage, mais pas tout de suite : l'appareil qui attend doit
+// pouvoir apprendre qu'il a été refusé.
+async function liveResets() {
+  const out = [];
+  for (const d of await listDocs(APP_DB, 'reset:')) {
+    if (resetAlive(d)) out.push(d);
+    else if (Date.now() - Date.parse(d.createdAt) > 2 * RESET_PENDING) await deleteDoc(APP_DB, d._id);
+  }
+  return out;
+}
+
+async function requireOwner(req) {
+  const user = await currentUser(req);
+  if (!user.serverAdmin) throw new HttpError(403, 'Réservé au propriétaire de cette installation.');
+  return user;
+}
+
+function checkPassword(p) {
+  if (typeof p !== 'string' || p.length < 8 || p.length > 200) throw new HttpError(400, 'Mot de passe : 8 caractères minimum.');
+}
+
+// Qui appeler pour faire valider : OWNER_NAME dans .env, sinon le nom affiché du propriétaire.
+async function ownerName() {
+  const env = (process.env.OWNER_NAME || '').trim();
+  if (env) return env.slice(0, 40);
+  const owner = (await listDocs('_users', 'org.couchdb.user:')).find((u) => u.serverAdmin);
+  return (owner && owner.displayName) || '';
+}
+
+route('POST', /^\/api\/reset\/request$/, async (ctx) => {
+  rateLimit(ctx.req, 'reset-request', 5, 3600_000);
+  const username = String(ctx.body.username || '').trim().toLowerCase().split('@')[0];
+  const token = crypto.randomBytes(24).toString('base64url');
+  let code = '';
+  for (let i = 0; i < 6; i++) code += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
+  if (/^[a-z0-9][a-z0-9_.-]{2,29}$/.test(username)) {
+    const name = `${username}@${fed.self.id}`;
+    const u = await couch('GET', `/_users/${enc(userDocId(name))}`);
+    const pending = u.status === 200 ? (await liveResets()).filter((d) => d.user === name) : [];
+    if (u.status === 200 && pending.length < 10) {
+      await couchOk('PUT', `/${APP_DB}/${enc(resetId(token))}`, {
+        type: 'reset', user: name, displayName: u.data.displayName || username, code, status: 'pending', createdAt: new Date().toISOString(),
+      });
+    }
+  }
+  return { ok: true, token, code, contact: await ownerName() };
+});
+
+route('POST', /^\/api\/reset\/status$/, async (ctx) => {
+  rateLimit(ctx.req, 'reset-status', 1500, 3600_000);
+  const r = await couch('GET', `/${APP_DB}/${enc(resetId(ctx.body.token))}`);
+  if (r.status !== 200) return { status: 'pending' };
+  return { status: resetAlive(r.data) ? r.data.status : 'closed' };
+});
+
+route('POST', /^\/api\/reset\/finish$/, async (ctx) => {
+  rateLimit(ctx.req, 'reset-finish', 20, 3600_000);
+  checkPassword(ctx.body.newPassword);
+  const bad = new HttpError(403, "Cette demande n'est plus valable. Refaites-en une.");
+  const done = await upsert(APP_DB, resetId(ctx.body.token), (d) => {
+    if (!d || d.status !== 'approved' || !resetAlive(d)) throw bad;
+    return { ...d, status: 'used' };
+  });
+  await upsert('_users', userDocId(done.user), (doc) => {
+    if (!doc) throw bad;
+    doc.password = ctx.body.newPassword;
+    return doc;
+  });
+  // Les autres demandes pour ce compte n'ont plus lieu d'être.
+  for (const d of await listDocs(APP_DB, 'reset:')) if (d.user === done.user) await deleteDoc(APP_DB, d._id);
+  console.log(`Mot de passe réinitialisé : ${done.user} (validé par ${done.approvedBy})`);
+  return { ok: true, login: done.user.split('@')[0] };
+});
+
+route('GET', /^\/api\/admin\/resets$/, async (ctx) => {
+  await requireOwner(ctx.req);
+  const list = (await liveResets()).filter((d) => d.status === 'pending');
+  // Une ligne par personne, même si elle a fait plusieurs demandes. Le code n'est jamais montré.
+  const byUser = new Map();
+  for (const d of list) byUser.set(d.user, { user: d.user, login: d.user.split('@')[0], displayName: d.displayName, createdAt: d.createdAt });
+  return { resets: [...byUser.values()] };
+});
+
+route('POST', /^\/api\/admin\/resets\/(approve|refuse)$/, async (ctx, action) => {
+  rateLimit(ctx.req, 'reset-admin', 30, 3600_000);
+  const owner = await requireOwner(ctx.req);
+  const list = (await liveResets()).filter((d) => d.status === 'pending' && d.user === ctx.body.user);
+  if (action === 'refuse') {
+    for (const d of list) await upsert(APP_DB, d._id, (x) => ({ ...x, status: 'refused' }));
+    return { ok: true };
+  }
+  const hit = list.find((d) => safeEqual(d.code, normCode(ctx.body.code)));
+  if (!hit) throw new HttpError(400, "Ce code ne correspond pas. N'acceptez que si la personne vous l'a donné elle-même.");
+  await upsert(APP_DB, hit._id, (x) => ({ ...x, status: 'approved', approvedAt: new Date().toISOString(), approvedBy: owner.name }));
+  return { ok: true };
+});
+
 route('GET', /^\/api\/isbn\/([0-9Xx-]+)$/, async (ctx, raw) => {
   rateLimit(ctx.req, 'isbn', 120, 3600_000);
   await currentUser(ctx.req);

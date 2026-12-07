@@ -62,7 +62,7 @@ const sections = [
     <p>Un membre retiré perd l'accès, mais ce qu'il a déjà sur son téléphone peut y rester.</p>`],
   ['🛟', 'Un souci ?', `
     <ul>
-      <li><strong>Mot de passe oublié :</strong> l'appli ne sait pas encore le réinitialiser. Parlez-en à la personne qui l'héberge.</li>
+      <li><strong>Mot de passe oublié :</strong> sur l'écran de connexion, touchez « Mot de passe oublié ? ». Donnez le code affiché à la personne qui héberge l'appli : une fois qu'elle l'a validé, vous choisissez un nouveau mot de passe.</li>
       <li><strong>Le scanner ne démarre pas :</strong> autorisez l'appareil photo, et vérifiez que l'adresse commence par https.</li>
       <li><strong>Un objet n'apparaît pas :</strong> regardez le point de couleur en haut et les filtres de recherche.</li>
       <li><strong>L'appli semble ancienne :</strong> fermez-la complètement, puis rouvrez-la.</li>

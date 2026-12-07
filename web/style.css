@@ -282,3 +282,12 @@ dialog h2 { margin-top: 0; }
 .help details > :not(summary) { margin-left: 14px; margin-right: 14px; }
 .help ol, .help ul { padding-left: 1.3em; margin-top: 0.4rem; }
 .help li { margin-bottom: 6px; }
+
+/* Demandes en attente, sur l'avatar */
+.avatar { position: relative; }
+.avatar[data-n]:not([data-n=""])::after {
+  content: attr(data-n); position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 9px; background: var(--danger); color: #fff; font-size: 0.7rem; display: grid; place-items: center;
+}
+
+.callout { font-size: 1.05rem; background: var(--warn-bg); }

@@ -7,6 +7,7 @@ export const state = {
   me: null, // { name, displayName }
   circles: [], // [{ db, name, role, memberCount, canInvite, settings }]
   publicUrl: location.origin,
+  resets: [], // demandes de mot de passe oublié (propriétaire de l'installation)
   sync: 'idle', // idle | active | ok | offline
 };
 
@@ -91,6 +92,10 @@ export async function refreshCircles() {
   notify();
 }
 
+export async function refreshResets() {
+  state.resets = state.me && state.me.serverAdmin ? (await api('GET', '/admin/resets')).resets : [];
+}
+
 export async function logout() {
   try {
     await fetch('/couchdb/_session', { method: 'DELETE', credentials: 'include' });
@@ -101,6 +106,7 @@ export async function logout() {
   localStorage.removeItem(SESSION_KEY);
   state.me = null;
   state.circles = [];
+  state.resets = [];
   notify();
 }
 

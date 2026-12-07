@@ -17,7 +17,7 @@ async function boot() {
   } catch (e) {
     console.warn('Session indisponible', e);
   }
-  if (!S.state.me && !/^#\/(login|signup|join|help)/.test(location.hash)) {
+  if (!S.state.me && !/^#\/(login|signup|join|help|forgot)/.test(location.hash)) {
     if (location.hash && location.hash !== '#/') sessionStorage.setItem('partage.after', location.hash);
     return go('#/login');
   }
@@ -28,4 +28,11 @@ window.addEventListener('online', () => {
   if (S.state.me) S.refreshCircles().catch(() => {});
 });
 
-boot();
+// Propriétaire de l'installation : demandes de mot de passe oublié en attente ?
+const checkResets = () => {
+  if (S.state.me && S.state.me.serverAdmin && !document.hidden) S.refreshResets().then(onStoreChange).catch(() => {});
+};
+setInterval(checkResets, 60_000);
+document.addEventListener('visibilitychange', checkResets);
+
+boot().then(checkResets);
