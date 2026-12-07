@@ -24,6 +24,13 @@ const sections = [
       <li>Mettez-vous d'accord pour vous retrouver.</li>
     </ol>
     <p>Accepter une demande n'enregistre pas le prêt : le propriétaire le fait quand il remet l'objet.</p>`],
+  ['🙏', "Chercher un objet que personne n'a publié", `
+    <ol>
+      <li>Sur l'accueil, touchez « Demander un objet », décrivez-le et cochez les cercles qui recevront la demande.</li>
+      <li>Les membres de ces cercles la voient sur leur accueil. Celui qui a l'objet touche « J'ai ça » et enregistre sa fiche.</li>
+      <li>Sa réponse apparaît sur votre accueil. Il peut vous prêter l'objet directement.</li>
+    </ol>
+    <p>La demande disparaît toute seule quand vous avez reçu l'objet. Vous pouvez aussi la retirer.</p>`],
   ['🔁', 'Prêter un objet et le récupérer', `
     <ol>
       <li><strong>Vous le prêtez :</strong> sur sa fiche, « Prêter à quelqu'un ». Indiquez la personne et, si vous voulez, une date de retour.</li>

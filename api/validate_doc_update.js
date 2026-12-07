@@ -8,6 +8,7 @@
 //              Cercle « sans confirmation » (sansConfirmation dans _security) : le prêt est actif tout de suite, le futur
 //              emprunteur peut l'enregistrer lui-même, et chaque partie peut clore le retour. Les dons se confirment toujours.
 //  - request : le demandeur (fromUser) ou le propriétaire de l'objet (toUser)
+//  - wanted  : objet recherché dans un cercle ; seul le demandeur (fromUser) l'écrit. Y répondre = publier un objet (wantIds)
 //  - tout le reste (membres, métadonnées du cercle, design docs) : réservé à l'API
 export default function (newDoc, oldDoc, userCtx, secObj) {
   if (userCtx.roles.indexOf('_admin') !== -1) {
@@ -169,6 +170,19 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
       if (newDoc.fromUser !== oldDoc.fromUser || newDoc.toUser !== oldDoc.toUser || newDoc.itemId !== oldDoc.itemId) {
         throw { forbidden: 'Ces champs ne peuvent pas changer' };
       }
+    }
+    return;
+  }
+
+  if (type === 'wanted') {
+    if (doc._id.indexOf('want:') !== 0) {
+      throw { forbidden: 'Identifiant invalide' };
+    }
+    if (newDoc._attachments) {
+      throw { forbidden: 'Pas de pièce jointe' };
+    }
+    if (doc.fromUser !== user || (oldDoc && oldDoc.fromUser !== user)) {
+      throw { forbidden: 'Demande d\'un autre membre' };
     }
     return;
   }

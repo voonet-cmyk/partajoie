@@ -131,7 +131,7 @@ export async function login(name, password) {
 // ---------- Cercles : base locale + synchronisation ----------
 
 function emptyDb() {
-  return { items: [], loans: [], requests: [], members: [], meta: null };
+  return { items: [], loans: [], requests: [], wants: [], members: [], meta: null };
 }
 
 // Safari en navigation privée refuse les fichiers (Blob) dans IndexedDB. PouchDB le teste à l'ouverture, mais ce refus
@@ -308,6 +308,7 @@ async function reload(db) {
     if (d.type === 'item') out.items.push(d);
     else if (d.type === 'loan') out.loans.push(d);
     else if (d.type === 'request') out.requests.push(d);
+    else if (d.type === 'wanted') out.wants.push(d);
     else if (d.type === 'member') {
       if (!d.removed) out.members.push(d);
     }
@@ -317,6 +318,7 @@ async function reload(db) {
   perDb[db] = out;
   notify();
   reconcileLoans();
+  tidyWants();
 }
 
 // ---------- Lecture agrégée (un objet peut exister dans plusieurs Emprunteurs Agréés) ----------
@@ -497,6 +499,66 @@ async function updateCopies(id, kind, fn) {
 export const isLabelId = (id) => /^item:[a-z0-9]{8,40}$/i.test(String(id || ''));
 export function newLabelId() {
   return 'item:' + uid();
+}
+
+// ---------- Objets recherchés ----------
+// Une demande (« want:… ») est écrite dans chaque cercle choisi. Y répondre, c'est publier un objet qui porte son
+// identifiant dans « wantIds » : rien d'autre à écrire, et chacun ne modifie que ses propres fiches.
+
+export const wantAnswers = (wantId) => allItems().filter((e) => (e.doc.wantIds || []).includes(wantId));
+
+// Trouvé : le demandeur a bien reçu l'un des objets proposés.
+function isFound(w) {
+  const ids = new Set(wantAnswers(w.id).map((e) => e.id));
+  return ids.size > 0 && allLoans().some((l) => ids.has(l.doc.itemId) && l.doc.borrowerId === w.doc.fromUser
+    && l.doc.status === 'active' && (l.doc.createdAt || '') >= w.doc.createdAt);
+}
+
+export function allWants() {
+  return merge('wants')
+    .filter((w) => w.dbs.some((db) => membersOf(db).some((m) => m.name === w.doc.fromUser)) && !isFound(w))
+    .sort((a, b) => b.doc.createdAt.localeCompare(a.doc.createdAt));
+}
+export const getWant = (id) => allWants().find((w) => w.id === id) || null;
+
+export async function addWant({ title, note, dbs }) {
+  if (!title) throw new Error("Indiquez l'objet que vous cherchez.");
+  if (!dbs.length) throw new Error('Choisissez au moins un cercle.');
+  const _id = 'want:' + uid();
+  const createdAt = nowIso();
+  for (const db of dbs) {
+    await putIn(db, { _id, type: 'wanted', title, note, fromUser: state.me.name, fromName: state.me.displayName, createdAt });
+  }
+  await Promise.all(dbs.map(reload));
+  return _id;
+}
+
+export async function removeWant(id) {
+  const dbs = dbsHolding(id, 'wants');
+  for (const db of dbs) {
+    const cur = await getIn(db, id);
+    if (cur) await locals[db].remove(cur);
+  }
+  await Promise.all(dbs.map(reload));
+}
+
+// Proposer un objet que j'ai déjà publié.
+export const answerWant = (wantId, itemId) => updateCopies(itemId, 'items', (d) => ({
+  ...d, wantIds: [...new Set([...(d.wantIds || []), wantId])], updatedAt: nowIso(),
+}));
+
+// L'appli du demandeur retire ses demandes satisfaites.
+let tidying = false;
+async function tidyWants() {
+  if (tidying || !state.me) return;
+  tidying = true;
+  try {
+    for (const w of merge('wants')) if (w.doc.fromUser === state.me.name && isFound(w)) await removeWant(w.id);
+  } catch (e) {
+    console.warn(e);
+  } finally {
+    tidying = false;
+  }
 }
 
 export async function saveItem({ id, labelId, fields, photoBlob, removePhoto, dbs }) {

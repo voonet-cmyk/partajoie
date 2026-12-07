@@ -168,7 +168,7 @@ export function createFederation({ couch, couchOk, upsert, listDocs, enc, HttpEr
 
   // ---------- Réplication ----------
 
-  const TYPES = { item: 'item:', loan: 'loan:', request: 'req:', member: 'member:', host: 'host:' };
+  const TYPES = { item: 'item:', loan: 'loan:', request: 'req:', wanted: 'want:', member: 'member:', host: 'host:' };
   const acceptId = (id) => id === 'circle:meta' || Object.values(TYPES).some((p) => id.startsWith(p));
   function acceptDoc(d) {
     if (!d || typeof d._id !== 'string' || !acceptId(d._id)) return false;

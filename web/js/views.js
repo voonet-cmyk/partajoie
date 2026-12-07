@@ -249,6 +249,10 @@ export async function route() {
     }
     if (name === 'obj') return viewItem(parts[1]);
     if (name === 'new') return viewForm(null, parts[1]);
+    if (name === 'ask') return viewAsk(parts[1]);
+    if (name === 'wanted') return viewWanted();
+    if (name === 'want') return viewWant(parts[1]);
+    if (name === 'have') return viewForm(null, '', parts[1]);
     if (name === 'isbn') return viewIsbn(parts[1]);
     if (name === 'labels') return viewLabels();
     if (name === 'give') return viewGive(parts[1]);
@@ -275,7 +279,7 @@ export function onStoreChange() {
   const ae = document.activeElement;
   if (ae && ae.closest && ae.closest('#view') && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) && name !== '') return;
   if (name === '') return refreshList();
-  if (['item', 'obj', 'loans', 'circles', 'circle'].includes(name)) route();
+  if (['item', 'obj', 'loans', 'circles', 'circle', 'want', 'wanted'].includes(name)) route();
 }
 
 // ---------- Connexion / inscription ----------
@@ -486,7 +490,8 @@ function fillWelcome() {
   const html = `<h1 class="hello">Bonjour ${esc(S.state.me.displayName)} !</h1>
     ${list.length
       ? `<a class="todo" href="#/loans"><strong>On t'attend</strong><span class="todo-list">${list.map((x) => `<span>${x.icon} ${x.text}</span>`).join('')}</span><span class="todo-go" aria-hidden="true">›</span></a>`
-      : '<p class="muted hello-sub">Rien à faire pour l\'instant. Que vas-tu partager aujourd\'hui ?</p>'}`;
+      : '<p class="muted hello-sub">Rien à faire pour l\'instant. Que vas-tu partager aujourd\'hui ?</p>'}
+    ${wantsHome()}`;
   if (box.dataset.html !== html) {
     box.dataset.html = html;
     box.innerHTML = html;
@@ -517,7 +522,7 @@ function refreshList() {
       ui.mine || ui.q || ui.kind || ui.cat || ui.circle
         ? 'Aucun résultat avec ces filtres.'
         : 'Les objets publiés dans vos Emprunteurs Agréés apparaîtront ici.',
-      '<a class="btn primary" href="#/new">Ajouter un objet</a>');
+      `<a class="btn primary" href="#/ask/${encodeURIComponent(ui.q.trim())}">🙏 Demander un objet</a> <a class="btn" href="#/new">Ajouter un objet</a>`);
     return;
   }
   const printBtn = ui.mine
@@ -600,6 +605,7 @@ function viewItem(id) {
     }
     if (d.status === 'gone') actions.push(`<button class="btn" data-act="reopen" data-id="${esc(id)}">Remettre à disposition</button>`);
     body += returnPanel(loan, me);
+    body += wantedPanel(e);
     body += `<div class="actions">${actions.join('')}</div>`;
     if (pending.length) {
       body += `<h2>Demandes</h2>` + pending.map((r) => requestHtml(r, true)).join('');
@@ -689,9 +695,104 @@ function requestHtml(r, forOwner) {
     ${actions}</div>`;
 }
 
+// ---------- Objets recherchés ----------
+
+const wantHref = (id) => '#/want/' + encodeURIComponent(id);
+
+function wantRow(w) {
+  const mine = w.doc.fromUser === S.state.me.name;
+  const n = S.wantAnswers(w.id).length;
+  const right = mine
+    ? (n ? `<span class="badge st-ok">${n} réponse${n > 1 ? 's' : ''}</span>` : '<span class="badge">En attente</span>')
+    : `<a class="btn small primary" href="${wantHref(w.id)}">J'ai ça</a>`;
+  return `<li class="row"><a href="${wantHref(w.id)}"><strong>${esc(w.doc.title)}</strong><br>
+    <span class="muted">${mine ? 'Votre demande' : `pour ${esc(w.doc.fromName)}`} · ${esc(circleNames(w.dbs))} · ${fmtShort(w.doc.createdAt)}</span></a>${right}</li>`;
+}
+
+function wantsHome() {
+  const me = S.state.me.name;
+  const all = S.allWants();
+  // D'abord mes demandes qui ont une réponse, puis celles des autres auxquelles je n'ai pas encore répondu.
+  const show = [...all.filter((w) => w.doc.fromUser === me && S.wantAnswers(w.id).length),
+    ...all.filter((w) => w.doc.fromUser !== me && !S.wantAnswers(w.id).some((e) => isMine(e.doc)))];
+  return `${show.length ? `<h2 class="listhead">On cherche… <span>${show.length}</span></h2><ul class="rows">${show.slice(0, 3).map(wantRow).join('')}</ul>` : ''}
+    <div class="actions"><a class="btn small" href="#/ask">🙏 Demander un objet</a>${all.length ? `<a class="btn small" href="#/wanted">Les demandes (${all.length})</a>` : ''}</div>`;
+}
+
+function viewWanted() {
+  const me = S.state.me.name;
+  const all = S.allWants();
+  const mine = all.filter((w) => w.doc.fromUser === me);
+  const others = all.filter((w) => w.doc.fromUser !== me);
+  setView(`<div class="page">
+    <a class="back" href="#/">← Retour</a>
+    <h1>Objets recherchés</h1>
+    <div class="actions"><a class="btn primary" href="#/ask">🙏 Demander un objet</a></div>
+    <h2>Dans mes cercles (${others.length})</h2>
+    ${others.length ? `<ul class="rows">${others.map(wantRow).join('')}</ul>` : '<p class="muted">Personne ne cherche rien pour le moment.</p>'}
+    <h2>Mes demandes (${mine.length})</h2>
+    ${mine.length ? `<ul class="rows">${mine.map(wantRow).join('')}</ul>` : '<p class="muted">Aucune demande en cours.</p>'}
+  </div>`);
+}
+
+function viewAsk(title) {
+  const cs = S.state.circles;
+  if (!cs.length) return go('#/circles');
+  setView(`<div class="page">
+    <a class="back" href="#/">← Annuler</a>
+    <h1>Demander un objet</h1>
+    <form data-form="ask" class="stack">
+      <label>Que cherchez-vous ?<input name="title" maxlength="80" required value="${esc(title || '')}" placeholder="Une échelle, un moule à gâteau…"></label>
+      <label>Précisions (facultatif)<textarea name="note" rows="3" maxlength="500" placeholder="Pour quand, pour combien de temps…"></textarea></label>
+      ${cs.length > 1
+        ? `<fieldset><legend>Qui reçoit la demande ?</legend>${cs.map((c) => `<label class="check"><input type="checkbox" name="circles" value="${esc(c.db)}"> ${esc(c.name)}</label>`).join('')}</fieldset>`
+        : `<input type="hidden" name="circles" value="${esc(cs[0].db)}"><p class="muted">La demande sera visible dans « ${esc(cs[0].name)} ».</p>`}
+      <button class="btn primary" type="submit">Envoyer la demande</button>
+    </form></div>`);
+}
+
+function viewWant(id) {
+  const w = S.getWant(id);
+  if (!w) {
+    return setView(`<div class="page">${empty('🔍', 'Demande introuvable', "Elle a été satisfaite ou retirée, ou n'est pas encore arrivée sur cet appareil.", '<a class="btn" href="#/">Retour</a>')}</div>`);
+  }
+  const mine = w.doc.fromUser === S.state.me.name;
+  const answers = S.wantAnswers(id);
+  const ready = S.allItems().filter((e) => isMine(e.doc) && e.doc.status === 'available' && !answers.some((a) => a.id === e.id) && e.dbs.some((db) => w.dbs.includes(db)))
+    .sort((a, b) => a.doc.title.localeCompare(b.doc.title, 'fr'));
+  const body = mine
+    ? `${answers.length ? '' : '<p class="muted">Pas encore de réponse. Elle apparaîtra ici et sur la page d\'accueil.</p>'}
+      <div class="actions"><button class="btn" data-act="want-remove" data-id="${esc(id)}">Retirer ma demande</button></div>`
+    : `<div class="actions"><a class="btn primary" href="#/have/${encodeURIComponent(id)}">✅ J'ai ça : j'enregistre l'objet</a></div>
+      ${ready.length ? `<h2>Déjà dans Partajoie ?</h2><form data-form="want-answer" data-id="${esc(id)}" class="stack">
+        <label>Un de mes objets<select name="objet" required><option value="">— Choisir —</option>${ready.map((e) => `<option value="${esc(e.id)}">${esc(e.doc.title)}</option>`).join('')}</select></label>
+        <button class="btn" type="submit">Proposer cet objet</button></form>` : ''}`;
+  setView(`<div class="page">
+    <a class="back" href="#/wanted">← Objets recherchés</a>
+    <h1>${esc(w.doc.title)}</h1>
+    <p class="muted">${mine ? 'Votre demande' : `Demandé par <strong>${esc(w.doc.fromName)}</strong>`} · ${esc(circleNames(w.dbs))} · ${fmtShort(w.doc.createdAt)}</p>
+    ${w.doc.note ? `<p class="desc">${esc(w.doc.note).replace(/\n/g, '<br>')}</p>` : ''}
+    ${answers.length ? `<h2>Réponses</h2><ul class="rows">${answers.map((e) => `<li class="row"><a href="${itemHref(e.id)}"><strong>${esc(e.doc.title)}</strong><br><span class="muted">${isMine(e.doc) ? 'Votre objet' : `proposé par ${esc(e.doc.ownerName)}`}</span></a>${statusBadge(e.doc)}</li>`).join('')}</ul>` : ''}
+    ${body}
+  </div>`);
+}
+
+// Sur la fiche de mon objet : qui l'a demandé ?
+function wantedPanel(e) {
+  if (e.doc.status !== 'available') return '';
+  const kind = e.doc.kind;
+  return S.allWants().filter((w) => (e.doc.wantIds || []).includes(w.id) && w.doc.fromUser !== S.state.me.name).map((w) => {
+    const who = esc(w.doc.fromName);
+    const btn = kind === 'lend' ? `<button class="btn primary" data-act="lend" data-id="${esc(e.id)}" data-to="${esc(w.doc.fromUser)}">🔁 Prêter à ${who}</button>` : '';
+    return `<div class="panel warn">🙏 <strong>${who}</strong> cherche « ${esc(w.doc.title)} » et voit maintenant votre réponse.${btn ? `<div class="actions">${btn}</div>` : ''}</div>`;
+  }).join('');
+}
+
 // ---------- Formulaire d'objet ----------
 
-function viewForm(id, arg) {
+function viewForm(id, arg, wantId) {
+  const want = wantId ? S.getWant(wantId) : null;
+  if (wantId && !want) return go(wantHref(wantId));
   formPhoto = { blob: null, remove: false };
   const labelArg = S.isLabelId(arg) ? arg : '';
   const isbnArg = labelArg ? '' : arg;
@@ -702,9 +803,10 @@ function viewForm(id, arg) {
     if (!e || !isMine(e.doc)) return go('#/');
   }
   if (!S.state.circles.length) return go('#/circles');
-  const d = e ? e.doc : { kind: 'lend' };
+  const d = e ? e.doc : { kind: 'lend', title: want ? want.doc.title : '' };
   let selected;
   if (e) selected = e.dbs;
+  else if (want) selected = want.dbs;
   else {
     try {
       selected = JSON.parse(localStorage.getItem('partage.lastCircles') || '[]').filter((x) => S.state.circles.some((c) => c.db === x));
@@ -720,8 +822,10 @@ function viewForm(id, arg) {
         `<label class="check"><input type="checkbox" name="circles" value="${esc(c.db)}" ${selected.includes(c.db) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</fieldset>`
     : `<input type="hidden" name="circles" value="${esc(S.state.circles[0].db)}">`;
   setView(`<div class="page">
-    <a class="back" href="${e ? itemHref(id) : '#/'}">← Annuler</a>
-    <h1>${e ? "Modifier l'objet" : 'Ajouter'}</h1>
+    <a class="back" href="${e ? itemHref(id) : want ? wantHref(wantId) : '#/'}">← Annuler</a>
+    <h1>${e ? "Modifier l'objet" : want ? 'Enregistrer mon objet' : 'Ajouter'}</h1>
+    ${want ? `<p class="notice">🙏 ${esc(want.doc.fromName)} cherche « ${esc(want.doc.title)} ». Complétez la fiche de votre objet et enregistrez : votre réponse lui sera envoyée.</p>`
+      : e ? '' : '<p class="muted">Vous cherchez quelque chose ? <a href="#/ask">Demander un objet</a></p>'}
     <form data-form="item" data-id="${esc(id || '')}" class="stack">
       ${e ? '' : `<div class="panel labelbox">
         <strong>🏷️ Étiquette QR</strong>
@@ -740,6 +844,7 @@ function viewForm(id, arg) {
         <div id="isbnMsg" class="muted" aria-live="polite"></div>
       </div>`}
       <input type="hidden" name="isbn" value="${esc(d.isbn || '')}">
+      <input type="hidden" name="want" value="${esc(want ? wantId : '')}">
       <input type="hidden" name="label" value="${esc(labelArg)}">
       <div class="seg" role="radiogroup" aria-label="Type">${kinds}</div>
       <label>Titre<input name="title" maxlength="80" required value="${esc(d.title || '')}" placeholder="Perceuse, roman policier, cours de maths…"></label>
@@ -1469,6 +1574,7 @@ const actions = {
     </form>`);
     const sel = dlg.querySelector('select[name=who]');
     const other = dlg.querySelector('#otherRow');
+    if (el.dataset.to && people.some((p) => p.name === el.dataset.to)) sel.value = el.dataset.to;
     const upd = () => { other.hidden = sel.value !== ''; };
     sel.addEventListener('change', upd);
     upd();
@@ -1582,6 +1688,12 @@ const actions = {
     if (!mine.length) return toast('Aucun objet à imprimer.');
     askPrint(mine.map((e) => e.id));
   },
+  'want-remove': (el) => guarded(async () => {
+    if (!confirm('Retirer votre demande ?')) return;
+    await S.removeWant(el.dataset.id);
+    toast('Demande retirée.');
+    go('#/wanted');
+  }),
   'req-delete': (el) => guarded(async () => {
     await S.removeRequest(el.dataset.id);
     route();
@@ -1689,6 +1801,18 @@ const actions = {
 // ---------- Formulaires ----------
 
 const forms = {
+  async ask(f) {
+    const dbs = [...f.querySelectorAll('[name=circles]')].filter((x) => x.type === 'hidden' || x.checked).map((x) => x.value);
+    const id = await S.addWant({ title: f.elements['title'].value.trim(), note: f.elements['note'].value.trim(), dbs });
+    toast('Demande envoyée.');
+    go(wantHref(id));
+  },
+  async 'want-answer'(f) {
+    const itemId = f.elements['objet'].value;
+    await S.answerWant(f.dataset.id, itemId);
+    toast('Objet proposé.');
+    go(itemHref(itemId));
+  },
   async borrow(f) {
     await S.borrowItem(f.dataset.id, { dueAt: f.elements['due'].value || null });
     toast('Emprunt enregistré. Bonne utilisation !');
@@ -1862,6 +1986,12 @@ const forms = {
       isbn: f.elements['isbn'].value || null,
       author: f.elements['author'].value.trim(),
     };
+    const wantId = f.elements['want'].value;
+    const want = wantId ? S.getWant(wantId) : null;
+    if (want && !dbs.some((db) => want.dbs.includes(db))) {
+      throw new Error(`Cochez au moins un cercle où la demande a été faite : ${circleNames(want.dbs)}.`);
+    }
+    if (wantId) fields.wantIds = [wantId];
     const id = await S.saveItem({
       id: f.dataset.id || null,
       labelId: f.elements['label'].value || null,
@@ -1870,8 +2000,8 @@ const forms = {
       removePhoto: formPhoto.remove,
       dbs,
     });
-    if (S.state.circles.length > 1) localStorage.setItem('partage.lastCircles', JSON.stringify(dbs));
-    toast('Objet enregistré.');
+    if (!wantId && S.state.circles.length > 1) localStorage.setItem('partage.lastCircles', JSON.stringify(dbs));
+    toast(want ? `Objet enregistré et proposé à ${want.doc.fromName}.` : 'Objet enregistré.');
     go(itemHref(id));
   },
 };
