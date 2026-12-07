@@ -10,6 +10,8 @@ Partajoie sert à prêter, donner et vendre entre voisins. Avec votre propre ins
 - **Environ 5 Go de place.**
 - **Une adresse publique en https :** l'installateur en crée une gratuitement avec [Tailscale](https://tailscale.com). Rien à régler sur la box. Il suffit d'un compte Google, Microsoft, Apple ou GitHub.
 
+**Vous n'aimez pas les terminaux ?** Avec un Raspberry Pi, il y a aussi une [carte mémoire prête à l'emploi](carte/README.md).
+
 ## 1. Coller une ligne
 
 Dans un terminal, sur cette machine :
