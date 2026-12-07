@@ -404,3 +404,12 @@ fieldset, dialog .stack > * { min-width: 0; }
   .row > a:not(.btn), .row > span:first-child { flex: 1 1 150px; }
   .rowbtns { flex-wrap: wrap; }
 }
+
+/* Choix de plusieurs objets */
+.row.pick { justify-content: flex-start; flex-wrap: nowrap; flex-direction: row; cursor: pointer; font-weight: 400; }
+.row.pick input { flex: none; width: 22px; height: 22px; }
+.row.pick > span { flex: 1; }
+.thumb.mini { width: 48px; height: 48px; flex: none; }
+.thumb.mini.nophoto { font-size: 1.4rem; }
+.pickbar { position: sticky; bottom: calc(var(--nav-h) + 22px + env(safe-area-inset-bottom)); display: flex; gap: 8px; }
+.pickbar .primary { flex: 1; }

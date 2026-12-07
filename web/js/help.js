@@ -12,6 +12,7 @@ const sections = [
   ['👥', 'Les cercles (Emprunteurs Agréés)', `
     <p>Un cercle est un groupe de confiance. Ses membres, les <strong>Réutiles</strong>, voient les objets que vous y publiez, et personne d'autre. Dans certains écrans, un cercle s'appelle aussi « groupe ».</p>
     <p>Vous pouvez avoir plusieurs cercles. Pour chaque objet, vous choisissez dans lesquels il est visible.</p>
+    <p>À la création d'un cercle, l'appli vous propose d'y ajouter vos objets déjà enregistrés. Plus tard, ouvrez le cercle et touchez « Ajouter mes objets ».</p>
     <p>L'administrateur d'un cercle peut retirer un membre, nommer un autre administrateur et décider qui a le droit d'inviter.</p>`],
   ['📦', 'Ajouter un objet', `
     <p>Touchez <strong>＋</strong>, choisissez « à donner », « à prêter », « à vendre » ou « service », puis remplissez la fiche. Une photo aide beaucoup !</p>

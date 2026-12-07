@@ -261,6 +261,7 @@ export async function route() {
     if (name === 'scan') return viewScan();
     if (name === 'circles') return viewCircles();
     if (name === 'circle') return viewCircle(parts[1]);
+    if (name === 'fill') return viewFill(parts[1], parts[2] === 'new');
     if (name === 'me') return viewMe();
     if (name === 'carte') return viewCard();
     go('#/');
@@ -1196,6 +1197,24 @@ function viewCircles() {
   </div>`);
 }
 
+// Choisir, parmi mes objets déjà enregistrés, ceux à rendre visibles dans ce cercle.
+function viewFill(db, fresh) {
+  const c = S.state.circles.find((x) => x.db === db);
+  if (!c) return go('#/circles');
+  const items = S.shareableItems(db);
+  if (!items.length) return go('#/circle/' + db);
+  setView(`<div class="page">
+    <a class="back" href="#/circle/${esc(db)}">← ${esc(c.name)}</a>
+    <h1>${fresh ? 'Quels objets y partager ?' : 'Ajouter mes objets'}</h1>
+    <p class="muted">Cochez les objets à rendre visibles dans « ${esc(c.name)} ». Ils restent aussi dans leurs autres cercles.</p>
+    <form data-form="fill" data-db="${esc(db)}" class="stack">
+      ${items.length > 1 ? `<label class="row pick"><input type="checkbox" data-pickall> <strong>Tout cocher (${items.length})</strong></label>` : ''}
+      ${items.map((e) => `<label class="row pick"><input type="checkbox" name="ids" value="${esc(e.id)}">${photoBox(e, 'thumb mini')}<span><strong>${esc(e.doc.title)}</strong><br><span class="muted">${esc(circleNames(e.dbs))}</span></span></label>`).join('')}
+      <div class="pickbar"><button class="btn primary" type="submit">Ajouter à ce cercle</button>
+      <a class="btn" href="#/circle/${esc(db)}">${fresh ? 'Plus tard' : 'Annuler'}</a></div>
+    </form></div>`);
+}
+
 function viewCircle(db) {
   const c = S.state.circles.find((x) => x.db === db);
   if (!c) return go('#/circles');
@@ -1213,6 +1232,7 @@ function viewCircle(db) {
     <h1>${esc(c.name)}</h1>
     ${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}
     ${c.canInvite ? `<button class="btn primary" data-act="invite" data-db="${esc(db)}">➕ Inviter quelqu'un</button>` : '<p class="muted">Seuls les administrateurs peuvent inviter dans ce groupe.</p>'}
+    ${S.shareableItems(db).length ? `<a class="btn" href="#/fill/${esc(db)}">📦 Ajouter mes objets</a>` : ''}
     ${S.noConfirm(db) ? '<p class="notice">⚡ Prêts sans confirmation : empruntez et rendez en une touche.</p>' : ''}
     ${circleStatsHtml(stats)}
     <h2>Réutiles (${members.length})</h2>
@@ -1903,8 +1923,16 @@ const forms = {
   async 'circle-new'(f) {
     const r = await api('POST', '/circles', { name: f.elements['name'].value, description: f.elements['description'].value });
     await S.refreshCircles();
-    toast('Groupe créé. Invitez vos proches !');
-    go('#/circle/' + r.circle.db);
+    const fill = S.shareableItems(r.circle.db).length;
+    toast(fill ? 'Cercle créé.' : 'Cercle créé. Invitez vos proches !');
+    go(fill ? `#/fill/${r.circle.db}/new` : '#/circle/' + r.circle.db);
+  },
+  async fill(f) {
+    const ids = [...f.querySelectorAll('[name=ids]:checked')].map((x) => x.value);
+    if (!ids.length) throw new Error('Cochez au moins un objet.');
+    const n = await S.shareItems(ids, f.dataset.db);
+    toast(n > 1 ? `${n} objets ajoutés au cercle.` : 'Objet ajouté au cercle.');
+    go('#/circle/' + f.dataset.db);
   },
   async 'circle-edit'(f) {
     await api('PATCH', '/circles/' + f.dataset.db, {
@@ -2077,6 +2105,11 @@ export function bindEvents() {
       const gf = t.closest('form');
       if (t.name === 'circle') fillGive(gf);
       else syncGive(gf);
+    }
+    if (t.dataset.pickall !== undefined) t.form.querySelectorAll('[name=ids]').forEach((x) => { x.checked = t.checked; });
+    if (t.name === 'ids') {
+      const all = t.form.querySelector('[data-pickall]');
+      if (all) all.checked = [...t.form.querySelectorAll('[name=ids]')].every((x) => x.checked);
     }
     if (t.name === 'kind' && t.closest('form[data-form="item"]')) syncPriceRow();
     if (t.name === 'category' && t.closest('form[data-form="item"]')) syncAuthorRow();

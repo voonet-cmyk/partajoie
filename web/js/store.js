@@ -622,6 +622,40 @@ export async function saveItem({ id, labelId, fields, photoBlob, removePhoto, db
   return itemId;
 }
 
+// Mes objets qui ne sont pas encore visibles dans ce cercle.
+export const shareableItems = (db) => allItems()
+  .filter((e) => e.doc.ownerId === state.me.name && e.doc.status !== 'gone' && !e.dbs.includes(db))
+  .sort((a, b) => a.doc.title.localeCompare(b.doc.title, 'fr'));
+
+// Rend des objets déjà enregistrés visibles dans un cercle de plus (leurs autres cercles ne changent pas).
+export async function shareItems(ids, db) {
+  let n = 0;
+  try {
+    for (const id of ids) {
+      const e = rawItem(id);
+      if (!e || e.doc.ownerId !== state.me.name || e.dbs.includes(db)) continue;
+      const doc = { ...Object.fromEntries(Object.entries(e.doc).filter(([k]) => !k.startsWith('_'))), _id: id, hasPhoto: false };
+      if (e.doc.hasPhoto) {
+        for (const from of e.dbs) {
+          try {
+            const blob = await locals[from].getAttachment(id, 'photo');
+            doc._attachments = { photo: { content_type: 'image/jpeg', data: blob } };
+            doc.hasPhoto = true;
+            break;
+          } catch {
+            /* photo indisponible dans ce cercle */
+          }
+        }
+      }
+      await putIn(db, doc);
+      n += 1;
+    }
+  } finally {
+    await reload(db);
+  }
+  return n;
+}
+
 export async function deleteItem(id) {
   const dbs = dbsHolding(id, 'items');
   for (const db of dbs) {
