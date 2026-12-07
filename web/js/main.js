@@ -17,7 +17,7 @@ async function boot() {
   } catch (e) {
     console.warn('Session indisponible', e);
   }
-  if (!S.state.me && !/^#\/(login|signup|join)/.test(location.hash)) {
+  if (!S.state.me && !/^#\/(login|signup|join|help)/.test(location.hash)) {
     if (location.hash && location.hash !== '#/') sessionStorage.setItem('partage.after', location.hash);
     return go('#/login');
   }

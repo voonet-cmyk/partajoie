@@ -1,7 +1,7 @@
 // Service worker : garde l'appli utilisable hors ligne (les données, elles, sont dans PouchDB).
-const CACHE = 'partage-v7';
+const CACHE = 'partage-v8';
 const SHELL = [
-  '/', '/index.html', '/style.css', '/js/main.js', '/js/views.js', '/js/store.js', '/js/util.js', '/js/scanner.js',
+  '/', '/index.html', '/style.css', '/js/main.js', '/js/views.js', '/js/store.js', '/js/util.js', '/js/scanner.js', '/js/help.js',
   '/vendor/pouchdb.min.js', '/vendor/qrcode.js', '/vendor/jsQR.js',
   '/icons/icon.svg', '/manifest.webmanifest',
 ];

@@ -46,7 +46,7 @@ L'installateur pose quelques questions ; en cas de doute, appuyez sur Entrée. I
 
 **Pour recevoir le sien :**
 1. Il ouvre son groupe, touche « Partager avec une autre installation » et vous envoie le code **en privé**.
-2. Chez vous : « Agréés », puis « Héberger le groupe d'une autre installation ». Collez le code.
+2. Chez vous : « Mes cercles », puis « Héberger le groupe d'une autre installation ». Collez le code.
 
 Le groupe apparaît avec tous ses objets. Le code est valable 24 heures, une seule fois.
 

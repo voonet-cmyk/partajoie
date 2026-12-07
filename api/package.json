@@ -2,6 +2,7 @@
   "name": "partage-api",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "description": "API de gestion (comptes, cercles, invitations) pour l'appli de partage entre voisins",
   "scripts": {

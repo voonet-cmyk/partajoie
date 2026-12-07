@@ -95,3 +95,9 @@ Testé : l'API (inscription, invitations à usage unique, Emprunteurs Agréés, 
 - Pas de modification du nom affiché ni de suppression de compte (à ajouter avant une ouverture large, obligation RGPD).
 - Pas de réplication vers un second Raspberry Pi ni de partage de Emprunteurs Agréés entre installations de plusieurs foyers : c'est l'étape suivante. L'architecture (un groupe = une base CouchDB) a été pensée pour cela.
 - Données personnelles de tiers : dès que des voisins s'inscrivent, vous êtes responsable de leurs données. Prévoyez une page de confidentialité et un moyen de contact avant d'ouvrir largement.
+
+## Licence
+
+Partajoie est un logiciel libre sous licence [GNU AGPL-3.0 ou ultérieure](LICENSE) : vous pouvez l'utiliser, le modifier et le redistribuer. Si vous en proposez une version modifiée, même seulement en ligne, vous devez en partager le code avec ses utilisateurs.
+
+Les bibliothèques de `web/vendor/` gardent leur propre licence libre (Apache-2.0 ou MIT).

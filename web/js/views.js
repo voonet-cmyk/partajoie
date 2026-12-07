@@ -4,6 +4,7 @@ import {
   esc, api, toast, qrSvg, resizeImage, fmtDate, fmtShort, fmtPrice, isOverdue, toIsbn13, KINDS, CATEGORIES,
 } from './util.js';
 import { startCamera } from './scanner.js';
+import { helpHtml } from './help.js';
 
 const view = () => document.getElementById('view');
 let cleanup = null;
@@ -117,12 +118,15 @@ function closeDialog() {
 
 // ---------- Coque de l'appli ----------
 
+const BRAND = '<strong>Partajoie :</strong> <span>Partage et réjouis-toi… ça fera ça de moins à acheter</span>';
+
 function shell() {
   if (document.querySelector('.topbar')) return;
   document.getElementById('app').innerHTML = `
     <header class="topbar">
-      <a class="brand" href="#/">Partajoie</a>
+      <a class="brand" href="#/">${BRAND}</a>
       <span id="syncdot" class="syncdot" title="Synchronisation"></span>
+      <a class="helpbtn" href="#/help" aria-label="Aide" title="Aide">?</a>
       <a class="avatar" href="#/me" id="avatar" aria-label="Mon compte"></a>
     </header>
     <main id="view" tabindex="-1"></main>
@@ -131,12 +135,14 @@ function shell() {
       <a href="#/loans" data-nav="loans"><span>🔁</span>Prêts<b id="navbadge" hidden></b></a>
       <a href="#/new" data-nav="new" class="plus"><span>＋</span>Ajouter</a>
       <a href="#/scan" data-nav="scan"><span>📷</span>Scanner</a>
-      <a href="#/circles" data-nav="circles"><span>👥</span>Agréés</a>
+      <a href="#/circles" data-nav="circles"><span>👥</span>Mes cercles</a>
     </nav>`;
 }
 
 function bare(html) {
-  document.getElementById('app').innerHTML = `<div class="bare" id="bare">${html}</div>`;
+  document.getElementById('app').innerHTML = `
+    <header class="barebar"><a class="brand" href="#/login">${BRAND}</a><a class="helpbtn" href="#/help" aria-label="Aide" title="Aide">?</a></header>
+    <div class="bare" id="bare">${html}</div>`;
 }
 
 function updateChrome(name) {
@@ -185,7 +191,7 @@ export async function route() {
     }
   });
   const name = parts[0] || '';
-  const open = ['login', 'signup', 'join'];
+  const open = ['login', 'signup', 'join', 'help'];
   if (!S.state.me && !open.includes(name)) {
     sessionStorage.setItem('partage.after', location.hash);
     return go('#/login');
@@ -194,8 +200,10 @@ export async function route() {
     if (name === 'login') return await viewLogin();
     if (name === 'signup') return await viewSignup(parts[1]);
     if (name === 'join') return await viewJoin(parts[1]);
+    if (name === 'help' && !S.state.me) return bare(helpHtml(false));
     shell();
     updateChrome(name);
+    if (name === 'help') return setView(helpHtml(true));
     if (name === '') return viewHome();
     if (name === 'item') {
       const labelled = S.getByLabel(parts[1]);
@@ -302,7 +310,7 @@ async function viewJoin(code) {
   } catch (e) {
     shell();
     updateChrome('circles');
-    return setView(`<div class="page">${empty('⚠️', 'Invitation invalide', esc(e.message), '<a class="btn" href="#/circles">Retour aux Emprunteurs Agréés</a>')}</div>`);
+    return setView(`<div class="page">${empty('⚠️', 'Invitation invalide', esc(e.message), '<a class="btn" href="#/circles">Retour à mes cercles</a>')}</div>`);
   }
   shell();
   updateChrome('circles');
@@ -882,7 +890,7 @@ function viewCircles() {
   const list = S.state.circles.map((c) => `<li><a class="row" href="#/circle/${esc(c.db)}"><span><strong>${esc(c.name)}</strong><br>
     <span class="muted">${c.memberCount} Réutile${c.memberCount > 1 ? 's' : ''}${c.role === 'admin' ? ' · administrateur' : ''}</span></span><span aria-hidden="true">›</span></a></li>`).join('');
   setView(`<div class="page">
-    <h1>Les Emprunteurs Agréés</h1>
+    <h1>Mes cercles : Les Emprunteurs Agréés</h1>
     ${list ? `<ul class="rows">${list}</ul>` : '<p class="muted">Vous n\'appartenez à aucun groupe pour l\'instant.</p>'}
     <h2>Créer un groupe</h2>
     <form data-form="circle-new" class="stack">
@@ -916,7 +924,7 @@ function viewCircle(db) {
     ${admin && m.name !== me ? `<span class="rowbtns"><button class="btn small" data-act="role" data-db="${esc(db)}" data-user="${esc(m.name)}" data-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? 'Retirer admin' : 'Nommer admin'}</button>
     <button class="btn small danger" data-act="kick" data-db="${esc(db)}" data-user="${esc(m.name)}" data-label="${esc(m.displayName)}">Retirer</button></span>` : ''}</li>`).join('');
   setView(`<div class="page">
-    <a class="back" href="#/circles">← Emprunteurs Agréés</a>
+    <a class="back" href="#/circles">← Mes cercles</a>
     <h1>${esc(c.name)}</h1>
     ${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}
     ${c.canInvite ? `<button class="btn primary" data-act="invite" data-db="${esc(db)}">➕ Inviter quelqu'un</button>` : '<p class="muted">Seuls les administrateurs peuvent inviter dans ce groupe.</p>'}
@@ -1324,7 +1332,7 @@ const actions = {
     const r = await api('POST', `/circles/${db}/host-invites`);
     dialog(`<div class="stack">
       <h2>Code d'hébergement</h2>
-      <p>Sur son installation, votre voisin ouvre <strong>Agréés</strong>, puis <strong>Héberger le groupe d'une autre installation</strong>, et colle ce code :</p>
+      <p>Sur son installation, votre voisin ouvre <strong>Mes cercles</strong>, puis <strong>Héberger le groupe d'une autre installation</strong>, et colle ce code :</p>
       <textarea rows="5" readonly id="hostCode">${esc(r.code)}</textarea>
       <p class="muted">Valable 24 heures, une seule fois. Envoyez-le en privé : il donne accès à tout le groupe.</p>
       <div class="actions"><button class="btn primary" data-act="copy" data-text="${esc(r.code)}">Copier le code</button>
