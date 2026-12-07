@@ -630,11 +630,18 @@ function viewItem(id) {
       }
     }
     if (mineReqs.length) body += `<h2>Mes demandes</h2>` + mineReqs.map((r) => requestHtml(r, false)).join('');
+    const freeDbs = S.borrowDbs(e);
+    if (freeDbs.length) {
+      body += `<h2>Emprunter</h2><form data-form="borrow" data-id="${esc(id)}" class="stack">
+        <label>Retour prévu (facultatif)<input type="date" name="due"></label>
+        <button class="btn primary" type="submit">🎒 J'emprunte cet objet</button>
+      </form><p class="muted">⚡ Cercle sans confirmation (${esc(circleNames(freeDbs))}) : l'emprunt est enregistré tout de suite.</p>`;
+    }
     if (d.status === 'available') {
       const dbOptions = e.dbs.length > 1
         ? `<label>Via le groupe<select name="db">${e.dbs.map((db) => `<option value="${esc(db)}">${esc(S.circleName(db))}</option>`).join('')}</select></label>`
         : `<input type="hidden" name="db" value="${esc(e.dbs[0])}">`;
-      body += `<h2>${d.kind === 'service' ? 'Demander ce service' : 'Je suis intéressé·e'}</h2>
+      body += `<h2>${d.kind === 'service' ? 'Demander ce service' : freeDbs.length ? `Écrire à ${esc(d.ownerName)}` : 'Je suis intéressé·e'}</h2>
         <form data-form="request" data-id="${esc(id)}" class="stack">
           ${dbOptions}
           <label>Message pour ${esc(d.ownerName)}<textarea name="message" rows="3" maxlength="500" placeholder="Bonjour, serait-il possible de… ?"></textarea></label>
@@ -843,7 +850,7 @@ function viewGive(presetItem) {
   setView(`<div class="page">
     <a class="back" href="#/loans">← Retour</a>
     <h1>Prêter ou donner</h1>
-    <p class="muted">Choisissez le groupe, la personne, puis l'objet. Pour un prêt à un Réutile, il confirmera lui-même l'avoir reçu.</p>
+    <p class="muted">Choisissez le groupe, la personne, puis l'objet. Pour un prêt à un Réutile, il confirmera lui-même l'avoir reçu (sauf dans un cercle sans confirmation).</p>
     <form data-form="give" class="stack">
       <label>1. Groupe<select name="circle">${circleOpts}</select></label>
       <label>2. Personne<select name="who"></select></label>
@@ -1101,6 +1108,7 @@ function viewCircle(db) {
     <h1>${esc(c.name)}</h1>
     ${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}
     ${c.canInvite ? `<button class="btn primary" data-act="invite" data-db="${esc(db)}">➕ Inviter quelqu'un</button>` : '<p class="muted">Seuls les administrateurs peuvent inviter dans ce groupe.</p>'}
+    ${S.noConfirm(db) ? '<p class="notice">⚡ Prêts sans confirmation : empruntez et rendez en une touche.</p>' : ''}
     ${circleStatsHtml(stats)}
     <h2>Réutiles (${members.length})</h2>
     <p class="muted">Compteurs de ce cercle, visibles par tous ses membres.</p>
@@ -1113,6 +1121,8 @@ function viewCircle(db) {
         <label>Nom<input name="name" maxlength="60" required value="${esc(c.name)}"></label>
         <label>Description<input name="description" maxlength="300" value="${esc(c.description)}"></label>
         <label class="check"><input type="checkbox" name="membersCanInvite" ${c.settings && c.settings.membersCanInvite ? 'checked' : ''}> Tous les Réutiles peuvent inviter (parrainage)</label>
+        <label class="check"><input type="checkbox" name="noConfirm" ${S.noConfirm(db) ? 'checked' : ''}> Prêts sans confirmation</label>
+        <p class="muted">Sans confirmation, chacun peut emprunter un objet à prêter en une touche, et le prêteur comme l'emprunteur peut enregistrer le retour, sans l'accord de l'autre. À réserver aux cercles de confiance. Les dons et les ventes se confirment toujours.</p>
         <button class="btn" type="submit">Enregistrer</button>
       </form>` : ''}
     <h2>Zone sensible</h2>
@@ -1530,7 +1540,7 @@ const actions = {
     const id = el.dataset.id;
     const it = S.getItem(id);
     const l = it && it.doc.currentLoanId ? S.allLoans().find((x) => x.id === it.doc.currentLoanId) : null;
-    const direct = !l || !l.doc.borrowerId || l.doc.status !== 'active';
+    const direct = !l || !l.doc.borrowerId || l.doc.status !== 'active' || S.returnsFreely(l);
     const other = l ? (l.doc.lenderId === S.state.me.name ? l.doc.borrowerName : l.doc.lenderName) : '';
     const msg = direct ? 'Confirmer que cet objet a été rendu ?' : `Déclarer cet objet rendu ? ${other} devra le confirmer.`;
     if (!confirm(msg)) return;
@@ -1679,6 +1689,11 @@ const actions = {
 // ---------- Formulaires ----------
 
 const forms = {
+  async borrow(f) {
+    await S.borrowItem(f.dataset.id, { dueAt: f.elements['due'].value || null });
+    toast('Emprunt enregistré. Bonne utilisation !');
+    route();
+  },
   async 'print-items'(f) {
     const entries = f.dataset.ids.split(' ').map((id) => S.getItem(id)).filter(Boolean);
     const size = f.elements['size'].value;
@@ -1697,8 +1712,8 @@ const forms = {
     const name = whoId ? (person ? person.displayName : whoId) : f.elements['other'].value.trim();
     if (!whoId && !name) throw new Error('Indiquez le nom de la personne.');
     if (e.doc.kind === 'lend') {
-      await S.lendItem(itemId, { borrowerId: whoId || null, borrowerName: name, dueAt: f.elements['due'].value || null, note: f.elements['note'].value.trim() });
-      toast(whoId ? `Prêt proposé : ${name} doit le valider.` : 'Prêt enregistré.');
+      const wait = await S.lendItem(itemId, { borrowerId: whoId || null, borrowerName: name, dueAt: f.elements['due'].value || null, note: f.elements['note'].value.trim() });
+      toast(wait ? `Prêt proposé : ${name} doit le valider.` : 'Prêt enregistré.');
     } else {
       await S.giveItem(itemId, { recipientId: whoId || null, recipientName: name });
       const what = e.doc.kind === 'sell' ? 'Vente' : 'Don';
@@ -1770,6 +1785,7 @@ const forms = {
   async 'circle-edit'(f) {
     await api('PATCH', '/circles/' + f.dataset.db, {
       name: f.elements['name'].value, description: f.elements['description'].value, membersCanInvite: f.elements['membersCanInvite'].checked,
+      noConfirm: f.elements['noConfirm'].checked,
     });
     await S.refreshCircles();
     toast('Réglages enregistrés.');
@@ -1805,9 +1821,9 @@ const forms = {
       borrowerName = f.other.value.trim();
       if (!borrowerName) throw new Error('Indiquez le nom de la personne.');
     }
-    await S.lendItem(f.dataset.id, { borrowerId, borrowerName, dueAt: f.due.value || null, note: f.note.value.trim() });
+    const wait = await S.lendItem(f.dataset.id, { borrowerId, borrowerName, dueAt: f.due.value || null, note: f.note.value.trim() });
     closeDialog();
-    toast(borrowerId ? `Prêt proposé : ${borrowerName} doit le valider.` : 'Prêt enregistré.');
+    toast(wait ? `Prêt proposé : ${borrowerName} doit le valider.` : 'Prêt enregistré.');
     route();
   },
   async gone(f) {

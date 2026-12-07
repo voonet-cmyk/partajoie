@@ -336,7 +336,30 @@ function merge(kind) {
   return [...map.values()];
 }
 
-export const allItems = () => merge('items');
+// Un cercle « sans confirmation » (réglage de ses administrateurs).
+export const noConfirm = (db) => !!(perDb[db] && perDb[db].meta && perDb[db].meta.settings && perDb[db].meta.settings.noConfirm);
+
+// Seul le propriétaire peut écrire sur la fiche d'un objet. Quand c'est l'autre qui a emprunté ou rendu, on montre donc
+// l'état réel d'après les prêts, sans attendre que l'appli du propriétaire mette la fiche à jour (voir reconcileLoans).
+const rawItem = (id) => merge('items').find((e) => e.id === id) || null;
+const takenAlone = (l) => l.doc.noConfirm && l.doc.kind !== 'gift' && l.doc.status === 'active' && !l.doc.returnedAt;
+
+export function allItems() {
+  const loans = merge('loans');
+  const byId = new Map(loans.map((l) => [l.id, l]));
+  const taken = new Map();
+  for (const l of loans.filter(takenAlone).sort((a, b) => (a.doc.outAt || '').localeCompare(b.doc.outAt || ''))) {
+    if (!taken.has(l.doc.itemId)) taken.set(l.doc.itemId, l);
+  }
+  return merge('items').map((e) => {
+    let d = e.doc;
+    const cur = d.currentLoanId && byId.get(d.currentLoanId);
+    if (d.status === 'loaned' && cur && cur.doc.returnedAt) d = { ...d, status: 'available', currentLoanId: null };
+    const t = taken.get(e.id);
+    if (d.status === 'available' && t && t.doc.lenderId === d.ownerId) d = { ...d, status: 'loaned', currentLoanId: t.id };
+    return d === e.doc ? e : { ...e, doc: d };
+  });
+}
 export const allLoans = () => merge('loans');
 export const allRequests = () => merge('requests');
 export const getItem = (id) => allItems().find((e) => e.id === id) || null;
@@ -388,7 +411,8 @@ export function peopleIn(dbs) {
 // ---------- Compteurs ----------
 //
 // Calculés à partir des prêts et dons déjà synchronisés. Ne comptent que ceux acceptés par les deux Réutiles :
-// ni en attente, ni refusés, ni annulés, ni avec une personne hors appli. Personne ne peut donc gonfler seul son score.
+// ni en attente, ni refusés, ni annulés, ni avec une personne hors appli. Dans un cercle
+// sans confirmation, un prêt compte dès qu'il est enregistré.
 // (Les prêts d'avant la validation n'ont pas de statut : ils comptent.)
 const isDone = (d) => d.borrowerId && d.borrowerId !== d.lenderId && d.status !== 'pending' && d.status !== 'declined';
 const zero = () => ({ lent: 0, borrowed: 0, given: 0, sold: 0 });
@@ -559,7 +583,10 @@ async function propose(id, { kind, transfer, borrowerId, borrowerName, dueAt, no
   const item = getItem(id);
   if (!item) throw new Error('Objet introuvable.');
   if (item.doc.status !== 'available') throw new Error("Cet objet n'est pas disponible.");
-  const dbs = dbsForRecipient(item, borrowerId);
+  let dbs = dbsForRecipient(item, borrowerId);
+  // Si l'un des cercles communs est sans confirmation, le prêt s'y fait, et il est actif tout de suite.
+  const free = kind === 'loan' && borrowerId ? dbs.filter(noConfirm) : [];
+  if (free.length) dbs = free;
   const loanId = 'loan:' + uid();
   const stamp = nowIso();
   for (const db of dbs) {
@@ -567,7 +594,8 @@ async function propose(id, { kind, transfer, borrowerId, borrowerName, dueAt, no
       _id: loanId,
       type: 'loan',
       ...(kind === 'gift' ? { kind: 'gift', transfer } : {}),
-      status: borrowerId ? 'pending' : 'active',
+      status: borrowerId && !free.length ? 'pending' : 'active',
+      ...(free.length ? { noConfirm: true } : {}),
       itemId: id,
       itemTitle: item.doc.title,
       lenderId: state.me.name,
@@ -588,6 +616,42 @@ async function propose(id, { kind, transfer, borrowerId, borrowerName, dueAt, no
     currentLoanId: loanId,
     updatedAt: nowIso(),
   }));
+  return !!borrowerId && !free.length; // true : le destinataire doit valider
+}
+
+// Cercles où je peux emprunter cet objet moi-même, sans confirmation.
+export function borrowDbs(item) {
+  if (item.doc.kind !== 'lend' || item.doc.status !== 'available' || item.doc.ownerId === state.me.name) return [];
+  return item.dbs.filter((db) => noConfirm(db) && membersOf(db).some((m) => m.name === item.doc.ownerId));
+}
+
+export async function borrowItem(id, { dueAt }) {
+  const item = getItem(id);
+  const dbs = item ? borrowDbs(item) : [];
+  if (!dbs.length) throw new Error("Cet objet n'est plus disponible.");
+  const loanId = 'loan:' + uid();
+  const stamp = nowIso();
+  for (const db of dbs) {
+    await putIn(db, {
+      _id: loanId,
+      type: 'loan',
+      status: 'active',
+      noConfirm: true,
+      itemId: id,
+      itemTitle: item.doc.title,
+      lenderId: item.doc.ownerId,
+      lenderName: item.doc.ownerName,
+      borrowerId: state.me.name,
+      borrowerName: state.me.displayName,
+      outAt: stamp,
+      dueAt: dueAt || null,
+      returnedAt: null,
+      note: '',
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+  }
+  await Promise.all(dbs.map(reload));
 }
 
 export const lendItem = (id, o) => propose(id, { kind: 'loan', ...o });
@@ -617,8 +681,12 @@ async function reconcileLoans() {
   if (reconciling || !state.me) return;
   const mine = allLoans().filter((l) => l.doc.lenderId === state.me.name);
   const todo = [];
+  for (const l of mine.filter(takenAlone).sort((a, b) => (a.doc.outAt || '').localeCompare(b.doc.outAt || ''))) {
+    const it = rawItem(l.doc.itemId);
+    if (it && it.doc.status === 'available' && it.doc.ownerId === state.me.name && !todo.some((t) => t.it.id === it.id)) todo.push({ l, it, act: 'take' });
+  }
   for (const l of mine) {
-    const it = getItem(l.doc.itemId);
+    const it = rawItem(l.doc.itemId);
     if (!it || it.doc.currentLoanId !== l.id) continue;
     const d = l.doc;
     if (d.kind === 'gift') {
@@ -646,6 +714,8 @@ async function reconcileLoans() {
           updatedAt: stamp,
         }));
         await updateCopies(l.id, 'loans', (d) => (d.returnedAt ? null : { ...d, returnedAt: stamp, updatedAt: stamp }));
+      } else if (act === 'take') {
+        await updateCopies(it.id, 'items', (d) => (d.status === 'available' ? { ...d, status: 'loaned', currentLoanId: l.id, updatedAt: stamp } : null));
       } else {
         await updateCopies(it.id, 'items', (d) => ({ ...d, status: 'available', currentLoanId: null, updatedAt: stamp }));
       }
@@ -678,6 +748,9 @@ export async function returnItem(id) {
   await updateCopies(id, 'items', (d) => ({ ...d, status: 'available', currentLoanId: null, updatedAt: stamp }));
 }
 
+// Retour sans confirmation : possible si tous les cercles où ce prêt est inscrit le permettent.
+export const returnsFreely = (l) => l.doc.kind !== 'gift' && l.dbs.every(noConfirm);
+
 // L'objet revient : celui qui l'annonce (prêteur ou emprunteur) le déclare, l'autre doit confirmer.
 // Sans compte côté emprunteur, ou pour un ancien prêt, le retour est enregistré directement par le prêteur.
 export async function requestReturn(itemId) {
@@ -685,8 +758,15 @@ export async function requestReturn(itemId) {
   if (!l) return returnItem(itemId);
   const d = l.doc;
   if (!d.borrowerId || d.status !== 'active') return returnItem(itemId);
-  if (d.returnStatus === 'pending') throw new Error('Un retour est déjà en attente de confirmation.');
   const stamp = nowIso();
+  if (returnsFreely(l)) {
+    await updateCopies(l.id, 'loans', (x) => ({ ...x, returnStatus: 'done', returnBy: state.me.name, returnedAt: stamp, updatedAt: stamp }));
+    if (d.lenderId === state.me.name) {
+      await updateCopies(itemId, 'items', (it) => (it.currentLoanId === l.id ? { ...it, status: 'available', currentLoanId: null, updatedAt: stamp } : null));
+    }
+    return;
+  }
+  if (d.returnStatus === 'pending') throw new Error('Un retour est déjà en attente de confirmation.');
   await updateCopies(l.id, 'loans', (x) => ({ ...x, returnStatus: 'pending', returnBy: state.me.name, returnRequestedAt: stamp, updatedAt: stamp }));
 }
 

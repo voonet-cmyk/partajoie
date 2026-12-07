@@ -239,12 +239,16 @@ async function ensureDesign(db) {
 // n'est jamais ouverte à tous, même sans aucun membre.
 async function applySecurity(db) {
   const names = (await listDocs(db, 'member:')).filter((m) => !m.removed).map((m) => m.name).sort();
+  // Réglage « prêts sans confirmation », lu par les règles d'écriture (validate_doc_update.js).
+  const meta = await couch('GET', `/${db}/circle:meta`);
+  const free = !!(meta.status === 200 && meta.data.settings && meta.data.settings.noConfirm === true);
   const cur = await couch('GET', `/${db}/_security`);
   const old = cur.data && cur.data.members;
-  if (old && JSON.stringify(old.names) === JSON.stringify(names) && (old.roles || []).includes('_admin')) return;
+  if (old && !!cur.data.sansConfirmation === free && JSON.stringify(old.names) === JSON.stringify(names) && (old.roles || []).includes('_admin')) return;
   await couchOk('PUT', `/${db}/_security`, {
     admins: { names: [], roles: ['_admin'] },
     members: { names, roles: ['_admin'] },
+    ...(free ? { sansConfirmation: true } : {}),
   });
 }
 
@@ -600,8 +604,10 @@ route('PATCH', /^\/api\/circles\/(c_[a-z0-9]+)$/, async (ctx, db) => {
     if (b.name !== undefined) c.name = cleanText(b.name, 60, 'Nom du groupe', { required: true });
     if (b.description !== undefined) c.description = cleanText(b.description, 300, 'Description');
     if (b.membersCanInvite !== undefined) c.settings = { ...c.settings, membersCanInvite: !!b.membersCanInvite };
+    if (b.noConfirm !== undefined) c.settings = { ...c.settings, noConfirm: !!b.noConfirm };
     return c;
   });
+  await applySecurity(db);
   return { ok: true, circle: circleSummary(await getCircle(db), user.name) };
 });
 

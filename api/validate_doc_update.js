@@ -5,6 +5,8 @@
 // Qui peut écrire quoi (hors administrateur du serveur, c'est-à-dire l'API) :
 //  - item    : seul son propriétaire (ownerId) peut le créer, le modifier, le supprimer
 //  - loan    : le prêteur (lenderId) ; le destinataire (borrowerId) valide le prêt ou le don, et chaque partie confirme le retour déclaré par l'autre
+//              Cercle « sans confirmation » (sansConfirmation dans _security) : le prêt est actif tout de suite, le futur
+//              emprunteur peut l'enregistrer lui-même, et chaque partie peut clore le retour. Les dons se confirment toujours.
 //  - request : le demandeur (fromUser) ou le propriétaire de l'objet (toUser)
 //  - tout le reste (membres, métadonnées du cercle, design docs) : réservé à l'API
 export default function (newDoc, oldDoc, userCtx, secObj) {
@@ -32,6 +34,10 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
       throw { forbidden: 'Identifiant invalide' };
     }
     var isGift = doc.kind === 'gift';
+    var free = !!(secObj && secObj.sansConfirmation === true) && !isGift;
+    var isMember = function (name) {
+      return !!(name && secObj && secObj.members && secObj.members.names && secObj.members.names.indexOf(name) !== -1);
+    };
     // true si un champ hors de la liste autorisée a changé
     // (_revisions : historique ajouté par CouchDB lui-même, différent à chaque écriture)
     var changedOutside = function (a, b, allowed) {
@@ -48,6 +54,14 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
       }
       return false;
     };
+
+    // ---- Cercle sans confirmation : l'emprunteur se sert ----
+    if (!oldDoc && !newDoc._deleted && newDoc.borrowerId === user && newDoc.lenderId !== user) {
+      if (!free || newDoc.status !== 'active' || newDoc.returnedAt || newDoc.returnStatus || !isMember(newDoc.lenderId)) {
+        throw { forbidden: 'Dans ce groupe, c\'est au prêteur d\'enregistrer le prêt' };
+      }
+      return;
+    }
 
     // ---- Emprunteur (ou bénéficiaire d'un don) ----
     if (oldDoc && oldDoc.lenderId !== user && oldDoc.borrowerId === user) {
@@ -69,7 +83,7 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
         }
         if (newDoc.returnedAt) {
           // L'emprunteur confirme un retour déclaré par le prêteur.
-          if (oldDoc.returnStatus !== 'pending' || oldDoc.returnBy !== oldDoc.lenderId || newDoc.returnStatus !== 'done') {
+          if (!(free && newDoc.returnStatus === 'done') && (oldDoc.returnStatus !== 'pending' || oldDoc.returnBy !== oldDoc.lenderId || newDoc.returnStatus !== 'done')) {
             throw { forbidden: 'Aucun retour à confirmer' };
           }
         } else if (newDoc.returnStatus === 'pending') {
@@ -94,7 +108,7 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
     }
     if (!oldDoc) {
       // Un prêt ou un don à un Réutile démarre « en attente » : il ne devient actif que par la validation du destinataire.
-      if (newDoc.borrowerId && newDoc.status !== 'pending') {
+      if (newDoc.borrowerId && newDoc.status !== 'pending' && !(free && newDoc.status === 'active' && isMember(newDoc.borrowerId))) {
         throw { forbidden: 'Le destinataire doit valider' };
       }
       return;
@@ -111,7 +125,7 @@ export default function (newDoc, oldDoc, userCtx, secObj) {
     if (oldDoc.borrowerId && !isGift && oldDoc.status === 'active') {
       if (newDoc.returnedAt && !oldDoc.returnedAt) {
         // Le prêteur confirme un retour déclaré par l'emprunteur.
-        if (oldDoc.returnStatus !== 'pending' || oldDoc.returnBy !== oldDoc.borrowerId || newDoc.returnStatus !== 'done') {
+        if (!(free && newDoc.returnStatus === 'done') && (oldDoc.returnStatus !== 'pending' || oldDoc.returnBy !== oldDoc.borrowerId || newDoc.returnStatus !== 'done')) {
           throw { forbidden: "L'emprunteur doit d'abord déclarer le retour" };
         }
       }
