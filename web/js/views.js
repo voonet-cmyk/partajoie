@@ -37,21 +37,38 @@ const labelCode = (id) => String(id).replace(/^item:/, '').slice(-5).toUpperCase
 const itemHref = (id) => `#/obj/${encodeURIComponent(id)}`;
 const isMine = (doc) => S.state.me && doc.ownerId === S.state.me.name;
 
-async function hydratePhotos(root) {
-  const els = root.querySelectorAll('[data-photo]');
-  for (const el of els) {
+// Les images déjà affichées sont remises en place telles quelles quand un écran est redessiné : sans cela,
+// les photos clignoteraient à chaque synchronisation.
+const shownPhotos = new Map(); // « id|empreinte » -> <img>
+
+function hydratePhotos(root) {
+  for (const el of root.querySelectorAll('[data-photo]')) {
     const [db, id, ver] = el.dataset.photo.split('|');
-    const url = await S.photoUrl(db, id, ver);
-    if (url && el.isConnected) {
-      el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+    const key = `${id}|${ver}`;
+    const old = shownPhotos.get(key);
+    if (old && !old.isConnected) {
+      el.replaceChildren(old);
+      continue;
     }
+    S.photoUrl(db, id, ver).then((url) => {
+      if (!url || !el.isConnected) return;
+      const img = new Image();
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = url;
+      el.replaceChildren(img);
+      shownPhotos.set(key, img);
+    });
   }
 }
+
+// Change seulement quand la photo change, pas à chaque prêt ou retour.
+const photoVersion = (d) => (d._attachments && d._attachments.photo && d._attachments.photo.digest) || d.updatedAt || '';
 
 function photoBox(entry, cls = 'thumb') {
   const d = entry.doc;
   if (!d.hasPhoto) return `<div class="${cls} nophoto" aria-hidden="true">${kindEmoji(d.kind)}</div>`;
-  return `<div class="${cls}" data-photo="${esc(entry.dbs[0])}|${esc(entry.id)}|${esc(d.updatedAt || '')}"></div>`;
+  return `<div class="${cls}" data-photo="${esc(entry.dbs[0])}|${esc(entry.id)}|${esc(photoVersion(d))}"></div>`;
 }
 
 function kindEmoji(k) {
@@ -494,6 +511,7 @@ function refreshList() {
   const free = (e) => (e.doc.status === 'available' ? 0 : 1);
   items.sort((a, b) => free(a) - free(b) || (b.doc.createdAt || '').localeCompare(a.doc.createdAt || ''));
   if (!items.length) {
+    box.shown = '';
     box.innerHTML = empty('🔎', 'Aucun objet',
       ui.mine || ui.q || ui.kind || ui.cat || ui.circle
         ? 'Aucun résultat avec ces filtres.'
@@ -505,7 +523,10 @@ function refreshList() {
     ? `<p class="right"><button class="btn small" data-act="print-all">🖨️ Imprimer les étiquettes QR</button></p>`
     : '';
   const head = `<h2 class="listhead">${ui.mine ? 'Mes objets' : 'À partager près de chez toi'} <span>${items.length}</span></h2>`;
-  box.innerHTML = head + printBtn + `<ul class="cards">${items.map(cardHtml).join('')}</ul>`;
+  const html = head + printBtn + `<ul class="cards">${items.map(cardHtml).join('')}</ul>`;
+  if (box.shown === html) return; // rien de neuf
+  box.shown = html;
+  box.innerHTML = html;
   hydratePhotos(box);
 }
 

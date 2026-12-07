@@ -428,7 +428,7 @@ export function dbsHolding(id, kind) {
 
 const photoCache = new Map();
 export async function photoUrl(db, id, rev) {
-  const key = `${db}|${id}|${rev}`;
+  const key = `${id}|${rev}`;
   if (photoCache.has(key)) return photoCache.get(key);
   const local = locals[db];
   if (!local) return null;
