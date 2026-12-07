@@ -29,9 +29,10 @@ function baseUrl() {
   const u = S.state.publicUrl || '';
   return /localhost|127\.0\.0\.1/.test(u) ? location.origin : u.replace(/\/+$/, '');
 }
+// #/item/… est l'adresse écrite dans les étiquettes ; #/obj/… désigne l'objet lui-même dans l'appli.
 const itemUrl = (id) => `${baseUrl()}/#/item/${encodeURIComponent(id)}`;
 const labelCode = (id) => String(id).replace(/^item:/, '').slice(-5).toUpperCase();
-const itemHref = (id) => `#/item/${encodeURIComponent(id)}`;
+const itemHref = (id) => `#/obj/${encodeURIComponent(id)}`;
 const isMine = (doc) => S.state.me && doc.ownerId === S.state.me.name;
 
 async function hydratePhotos(root) {
@@ -196,7 +197,11 @@ export async function route() {
     shell();
     updateChrome(name);
     if (name === '') return viewHome();
-    if (name === 'item') return viewItem(parts[1]);
+    if (name === 'item') {
+      const labelled = S.getByLabel(parts[1]);
+      return viewItem(labelled ? labelled.id : parts[1]);
+    }
+    if (name === 'obj') return viewItem(parts[1]);
     if (name === 'new') return viewForm(null, parts[1]);
     if (name === 'isbn') return viewIsbn(parts[1]);
     if (name === 'labels') return viewLabels();
@@ -223,7 +228,7 @@ export function onStoreChange() {
   const ae = document.activeElement;
   if (ae && ae.closest && ae.closest('#view') && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) && name !== '') return;
   if (name === '') return refreshList();
-  if (['item', 'loans', 'circles', 'circle'].includes(name)) route();
+  if (['item', 'obj', 'loans', 'circles', 'circle'].includes(name)) route();
 }
 
 // ---------- Connexion / inscription ----------
@@ -439,9 +444,11 @@ function viewItem(id) {
       body += `<h2>Historique des prêts</h2><ul class="plain">${history.map((l) => `<li>${esc(l.doc.borrowerName)} — ${fmtShort(l.doc.outAt)}${l.doc.status === 'declined' ? ' (refusé)' : l.doc.status === 'pending' ? ' (en attente de validation)' : l.doc.returnedAt ? ` → ${fmtShort(l.doc.returnedAt)}` : ' (en cours)'}</li>`).join('')}</ul>`;
     }
     body += `<h2>Étiquette QR</h2>
-      <div class="qrbox">${qrSvg(itemUrl(id))}</div>
+      <div class="qrbox">${qrSvg(itemUrl(S.labelOf(e)))}</div>
+      <p class="center">n° <strong>${esc(labelCode(S.labelOf(e)))}</strong></p>
       <p class="muted center">Collez cette étiquette sur l'objet : en la scannant, vous (ou la personne à qui vous le confiez) ouvrez cette fiche pour enregistrer le prêt ou le retour.</p>
       <div class="actions"><button class="btn" data-act="print" data-id="${esc(id)}">🖨️ Imprimer l'étiquette</button>
+      <button class="btn" data-act="label-change" data-id="${esc(id)}">🔄 Changer le QR code</button>
       <a class="btn" href="#/edit/${encodeURIComponent(id)}">✏️ Modifier</a>
       <button class="btn danger" data-act="delete" data-id="${esc(id)}">Supprimer</button></div>`;
   } else {
@@ -517,7 +524,7 @@ function viewForm(id, arg) {
   formPhoto = { blob: null, remove: false };
   const labelArg = S.isLabelId(arg) ? arg : '';
   const isbnArg = labelArg ? '' : arg;
-  if (labelArg && S.getItem(labelArg)) return go(itemHref(labelArg));
+  if (labelArg && S.getByLabel(labelArg)) return go(itemHref(S.getByLabel(labelArg).id));
   let e = null;
   if (id) {
     e = S.getItem(id);
@@ -1000,9 +1007,62 @@ function startPrint() {
 
 function printLabels(entries) {
   const area = ensurePrintArea();
-  area.innerHTML = entries.map((e) => `<div class="label">${qrSvg(itemUrl(e.id))}<div><strong>${esc(e.doc.title)}</strong><br>${esc(e.doc.ownerName)} · n° ${esc(labelCode(e.id))}</div></div>`).join('');
+  area.innerHTML = entries.map((e) => `<div class="label">${qrSvg(itemUrl(S.labelOf(e)))}<div><strong>${esc(e.doc.title)}</strong><br>${esc(e.doc.ownerName)} · n° ${esc(labelCode(S.labelOf(e)))}</div></div>`).join('');
   startPrint();
 }
+
+// ---------- Lecture d'une étiquette QR ----------
+
+// Ouvre la caméra ; onLabel(id, msg) renvoie true quand l'étiquette convient (ferme la fenêtre).
+async function scanLabel(onLabel) {
+  const dlg = dialog(`<div class="stack">
+    <h2>Scanner l'étiquette</h2>
+    <div class="scanbox short"><video id="cam3" playsinline muted></video><div class="reticle"></div></div>
+    <p id="scanMsg3" class="muted center">Démarrage de la caméra…</p>
+    <button class="btn" data-act="close">Annuler</button></div>`);
+  const msg = dlg.querySelector('#scanMsg3');
+  let cam = null;
+  let closed = false;
+  dlg.addEventListener('close', () => {
+    closed = true;
+    if (cam) cam.stop();
+  });
+  try {
+    cam = await startCamera({
+      video: dlg.querySelector('video'),
+      mode: 'qr',
+      onCode: async (text) => {
+        if (closed) return true;
+        const m = /#\/item\/([^\s?#]+)/.exec(text);
+        let id = '';
+        try {
+          id = m ? decodeURIComponent(m[1]) : '';
+        } catch {
+          /* code illisible */
+        }
+        if (!S.isLabelId(id)) {
+          msg.textContent = "Ce QR code n'est pas une étiquette de l'appli.";
+          return false;
+        }
+        if (!onLabel(id, msg)) return false;
+        if (navigator.vibrate) navigator.vibrate(60);
+        closeDialog();
+        return true;
+      },
+    });
+    if (closed) cam.stop();
+    else msg.textContent = "Placez l'étiquette dans le cadre.";
+  } catch (e) {
+    msg.textContent = e.message;
+  }
+}
+
+const changeLabel = (itemId, label, done) => guarded(async () => {
+  await S.setLabel(itemId, label);
+  closeDialog();
+  toast(done);
+  go(itemHref(itemId));
+});
 
 // ---------- Actions (clics) ----------
 
@@ -1083,50 +1143,51 @@ const actions = {
     sel.addEventListener('change', upd);
     upd();
   },
-  async 'label-scan'() {
-    const dlg = dialog(`<div class="stack">
-      <h2>Scanner l'étiquette</h2>
-      <div class="scanbox short"><video id="cam3" playsinline muted></video><div class="reticle"></div></div>
-      <p id="scanMsg3" class="muted center">Démarrage de la caméra…</p>
-      <button class="btn" data-act="close">Annuler</button></div>`);
-    const msg = dlg.querySelector('#scanMsg3');
-    let cam = null;
-    let closed = false;
-    dlg.addEventListener('close', () => {
-      closed = true;
-      if (cam) cam.stop();
+  'label-scan'() {
+    scanLabel((id, msg) => {
+      const used = S.getByLabel(id);
+      if (used) {
+        msg.textContent = `Cette étiquette est déjà collée sur « ${used.doc.title} ». Prenez-en une autre.`;
+        return false;
+      }
+      const f = document.querySelector('form[data-form="item"]');
+      if (f) {
+        f.elements['label'].value = id;
+        document.getElementById('labelState').innerHTML = `✅ Étiquette n° <strong>${esc(labelCode(id))}</strong> attachée`;
+      }
+      return true;
     });
-    try {
-      cam = await startCamera({
-        video: dlg.querySelector('video'),
-        mode: 'qr',
-        onCode: async (text) => {
-          const m = /#\/item\/([^\s?#]+)/.exec(text);
-          const id = m ? decodeURIComponent(m[1]) : '';
-          if (!S.isLabelId(id)) {
-            msg.textContent = "Ce QR code n'est pas une étiquette de l'appli.";
-            return false;
-          }
-          const used = S.getItem(id);
-          if (used) {
-            msg.textContent = `Cette étiquette est déjà collée sur « ${used.doc.title} ». Prenez-en une autre.`;
-            return false;
-          }
-          if (navigator.vibrate) navigator.vibrate(60);
-          const f = document.querySelector('form[data-form="item"]');
-          if (f) {
-            f.elements['label'].value = id;
-            document.getElementById('labelState').innerHTML = `✅ Étiquette n° <strong>${esc(labelCode(id))}</strong> attachée`;
-          }
-          closeDialog();
-          return true;
-        },
-      });
-      if (closed) cam.stop();
-      else msg.textContent = "Placez l'étiquette dans le cadre.";
-    } catch (e) {
-      msg.textContent = e.message;
-    }
+  },
+  'label-change'(el) {
+    const e = S.getItem(el.dataset.id);
+    dialog(`<div class="stack">
+      <h2>Changer le QR code</h2>
+      <p>« ${esc(e.doc.title)} » porte l'étiquette n° <strong>${esc(labelCode(S.labelOf(e)))}</strong>. Les prêts et l'historique sont conservés.</p>
+      <button class="btn primary" data-act="label-rescan" data-id="${esc(e.id)}">📷 Scanner une autre étiquette</button>
+      <button class="btn" data-act="label-new" data-id="${esc(e.id)}">✨ Créer un nouveau QR code à imprimer</button>
+      <button class="btn" data-act="close">Annuler</button></div>`);
+  },
+  'label-rescan'(el) {
+    const itemId = el.dataset.id;
+    scanLabel((id, msg) => {
+      const used = S.getByLabel(id);
+      if (used && used.id === itemId) {
+        msg.textContent = 'Cette étiquette est déjà celle de cet objet.';
+        return false;
+      }
+      if (used && !isMine(used.doc)) {
+        msg.textContent = `Cette étiquette est déjà collée sur « ${used.doc.title} » (${used.doc.ownerName}). Prenez-en une autre.`;
+        return false;
+      }
+      if (used && !confirm(`Cette étiquette est celle de « ${used.doc.title} ». Échanger les étiquettes des deux objets ?`)) {
+        return true;
+      }
+      changeLabel(itemId, id, used ? 'Étiquettes échangées.' : 'Étiquette changée.');
+      return true;
+    });
+  },
+  'label-new'(el) {
+    changeLabel(el.dataset.id, S.newLabelId(), "Nouveau QR code créé : imprimez l'étiquette.");
   },
   'loan-accept': (el) => guarded(async () => {
     await S.answerLoan(el.dataset.id, true);

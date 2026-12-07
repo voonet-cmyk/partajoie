@@ -259,6 +259,30 @@ export const allLoans = () => merge('loans');
 export const allRequests = () => merge('requests');
 export const getItem = (id) => allItems().find((e) => e.id === id) || null;
 
+// Étiquette QR d'un objet : celle qu'on lui a attribuée ensuite (labelId), sinon celle d'origine (son identifiant).
+export const labelOf = (e) => (isLabelId(e.doc.labelId) ? e.doc.labelId : e.id);
+
+// Objet qui porte cette étiquette. L'objet d'origine est prioritaire, puis les miens :
+// un autre Réutile ne peut pas s'approprier une étiquette déjà utilisée.
+export function getByLabel(label) {
+  const found = allItems().filter((e) => labelOf(e) === label);
+  return found.find((e) => e.id === label) || found.find((e) => state.me && e.doc.ownerId === state.me.name) || found[0] || null;
+}
+
+// Change l'étiquette d'un objet ; si elle est sur un autre de mes objets, les deux sont échangées.
+export async function setLabel(id, label) {
+  const item = getItem(id);
+  if (!item || item.doc.ownerId !== state.me.name) throw new Error('Objet introuvable.');
+  if (!isLabelId(label)) throw new Error('Étiquette invalide.');
+  const old = labelOf(item);
+  if (old === label) return;
+  const other = getByLabel(label);
+  if (other && other.doc.ownerId !== state.me.name) throw new Error("Cette étiquette est déjà collée sur l'objet de quelqu'un d'autre.");
+  const write = (target, labelId) => updateCopies(target, 'items', (d) => ({ ...d, labelId, updatedAt: nowIso() }));
+  await write(id, label);
+  if (other) await write(other.id, old);
+}
+
 export function circleName(db) {
   const c = state.circles.find((x) => x.db === db);
   return c ? c.name : db;
@@ -338,9 +362,13 @@ export async function saveItem({ id, labelId, fields, photoBlob, removePhoto, db
   if (!dbs.length) throw new Error('Choisissez au moins un groupe.');
   if (!id && labelId) {
     if (!isLabelId(labelId)) throw new Error('Étiquette invalide.');
-    if (getItem(labelId)) throw new Error('Cette étiquette est déjà collée sur un autre objet.');
+    if (getByLabel(labelId)) throw new Error('Cette étiquette est déjà collée sur un autre objet.');
   }
-  const itemId = id || labelId || 'item:' + uid();
+  // Étiquette d'origine d'un objet qui en a changé depuis : réutilisable, mais il faut un nouvel identifiant.
+  const recycled = !id && labelId && getItem(labelId);
+  const itemId = id || (recycled ? '' : labelId) || 'item:' + uid();
+  const known = id ? getItem(id) : null;
+  const keepLabel = recycled ? labelId : known && known.doc.labelId;
   const previous = id ? dbsHolding(itemId, 'items') : [];
   const stamp = nowIso();
   for (const db of dbs) {
@@ -349,6 +377,7 @@ export async function saveItem({ id, labelId, fields, photoBlob, removePhoto, db
       status: 'available',
       ...(cur || {}),
       ...fields,
+      ...(keepLabel ? { labelId: keepLabel } : {}),
       _id: itemId,
       type: 'item',
       ownerId: state.me.name,
