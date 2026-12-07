@@ -39,6 +39,7 @@ const sections = [
     <p>La fiche d'un objet montre aussi les compteurs de son propriétaire, tous vos cercles communs réunis.</p>`],
   ['🏷️', 'Les étiquettes QR', `
     <p>Chaque objet a son QR code. Collé dessus, il suffit de le <a href="#/scan">scanner</a> pour ouvrir sa fiche et enregistrer un prêt ou un retour.</p>
+    <p>Sur iPhone, le menu Partager s'ouvre : choisissez « Imprimer », ou envoyez-vous le PDF.</p>
     <ul>
       <li><strong>Une étiquette :</strong> en bas de la fiche de l'objet, « Imprimer l'étiquette ».</li>
       <li><strong>Une planche d'avance :</strong> <a href="#/labels">imprimez des étiquettes vierges</a>, collez-les, puis scannez-les en ajoutant vos objets.</li>

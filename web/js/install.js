@@ -2,7 +2,7 @@
 const KEY = 'partage.installLater';
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 // Un iPad récent se présente comme un Mac, mais tactile.
-const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+export const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let prompt = null;
 
 window.addEventListener('beforeinstallprompt', (e) => {

@@ -5,7 +5,8 @@ import {
 } from './util.js';
 import { startCamera } from './scanner.js';
 import { helpHtml } from './help.js';
-import { renderInstall, install, installLater, installHelp } from './install.js';
+import { renderInstall, install, installLater, installHelp, ios } from './install.js';
+import { labelsPdf, sharePdf } from './pdf.js';
 
 const view = () => document.getElementById('view');
 let cleanup = null;
@@ -1251,12 +1252,14 @@ function viewLabels() {
       <label>Nombre d'étiquettes<select name="n">${[12, 24, 48, 96].map((n) => `<option ${n === 24 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label>Taille<select name="size"><option value="normal">Normale (3 par ligne)</option><option value="small">Petite (5 par ligne)</option></select></label>
       <button class="btn primary" type="submit">🖨️ Imprimer la planche</button>
+      ${ios ? '<p class="muted">Le menu Partager va s\'ouvrir : choisis <strong>Imprimer</strong>. Pas d\'imprimante ici ? Envoie-toi le PDF par mail, ou choisis « Enregistrer dans Fichiers ».</p>' : ''}
     </form>
   </div>`);
 }
 
 function printBlankLabels(n, size) {
   const ids = Array.from({ length: n }, () => S.newLabelId());
+  if (ios) return sharePdf(labelsPdf(ids.map((id) => ({ url: itemUrl(id), text: `Partajoie · n° ${labelCode(id)}` })), size === 'small'), 'etiquettes-partajoie.pdf');
   const area = ensurePrintArea();
   area.className = size === 'small' ? 'sheet small' : 'sheet';
   area.innerHTML = ids.map((id) => `<div class="label">${qrSvg(itemUrl(id))}<div class="muted">Partajoie · n° <strong>${esc(labelCode(id))}</strong></div></div>`).join('');
@@ -1290,7 +1293,12 @@ function startPrint() {
   setTimeout(() => window.print(), 100);
 }
 
+// Sur iPhone et iPad, l'impression d'une page web n'est pas fiable (surtout depuis l'écran d'accueil) : on passe par un PDF.
 function printLabels(entries) {
+  if (ios) {
+    const labels = entries.map((e) => ({ url: itemUrl(S.labelOf(e)), title: e.doc.title, text: `${e.doc.ownerName} · n° ${labelCode(S.labelOf(e))}` }));
+    return sharePdf(labelsPdf(labels, false), 'etiquettes-partajoie.pdf');
+  }
   const area = ensurePrintArea();
   area.innerHTML = entries.map((e) => `<div class="label">${qrSvg(itemUrl(S.labelOf(e)))}<div><strong>${esc(e.doc.title)}</strong><br>${esc(e.doc.ownerName)} · n° ${esc(labelCode(S.labelOf(e)))}</div></div>`).join('');
   startPrint();
@@ -1652,8 +1660,8 @@ const actions = {
 // ---------- Formulaires ----------
 
 const forms = {
-  labels(f) {
-    printBlankLabels(Number(f.n.value), f.size.value);
+  async labels(f) {
+    await printBlankLabels(Number(f.n.value), f.size.value);
   },
   async give(f) {
     const itemId = f.elements['objet'].value;
