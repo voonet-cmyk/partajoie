@@ -314,6 +314,41 @@ export function peopleIn(dbs) {
   return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
 }
 
+// ---------- Compteurs ----------
+//
+// Calculés à partir des prêts et dons déjà synchronisés. Ne comptent que ceux acceptés par les deux Réutiles :
+// ni en attente, ni refusés, ni annulés, ni avec une personne hors appli. Personne ne peut donc gonfler seul son score.
+// (Les prêts d'avant la validation n'ont pas de statut : ils comptent.)
+const isDone = (d) => d.borrowerId && d.borrowerId !== d.lenderId && d.status !== 'pending' && d.status !== 'declined';
+const zero = () => ({ lent: 0, borrowed: 0, given: 0, sold: 0 });
+
+function countLoans(docs) {
+  const total = { all: 0, loans: 0, given: 0, sold: 0 };
+  const people = new Map();
+  const of = (name) => {
+    if (!people.has(name)) people.set(name, zero());
+    return people.get(name);
+  };
+  for (const d of docs) {
+    if (!isDone(d)) continue;
+    total.all++;
+    if (d.kind === 'gift') {
+      const k = d.transfer === 'sold' ? 'sold' : 'given';
+      total[k]++;
+      of(d.lenderId)[k]++;
+    } else {
+      total.loans++;
+      of(d.lenderId).lent++;
+      of(d.borrowerId).borrowed++;
+    }
+  }
+  return { total, of: (name) => people.get(name) || zero() };
+}
+
+// Dans un cercle ; ou, pour une personne, dans tous les cercles que j'ai en commun avec elle.
+export const circleStats = (db) => countLoans((perDb[db] && perDb[db].loans) || []);
+export const personStats = (name) => countLoans(allLoans().map((l) => l.doc)).of(name);
+
 export function dbsHolding(id, kind) {
   return Object.keys(perDb).filter((db) => perDb[db][kind].some((d) => d._id === id));
 }

@@ -33,6 +33,10 @@ const sections = [
     <p>La personne n'a pas l'appli ? Choisissez « Autre personne » : rien à confirmer.</p>`],
   ['🎁', 'Donner ou vendre', `
     <p>Sur la fiche, touchez « Donner à quelqu'un » ou « Vendre à quelqu'un ». La personne confirme qu'elle a bien reçu l'objet, qui disparaît alors de la liste.</p>`],
+  ['🏆', 'Les compteurs', `
+    <p>Dans <a href="#/circles">Mes cercles</a>, chaque cercle affiche ses transactions (prêts, dons et ventes) et, pour chaque membre, ses prêts et ses emprunts. Tous les membres du cercle les voient.</p>
+    <p>Une transaction compte dès que l'autre personne l'a confirmée. Les prêts en attente, refusés ou annulés ne comptent pas, ni ceux faits à quelqu'un qui n'a pas l'appli.</p>
+    <p>La fiche d'un objet montre aussi les compteurs de son propriétaire, tous vos cercles communs réunis.</p>`],
   ['🏷️', 'Les étiquettes QR', `
     <p>Chaque objet a son QR code. Collé dessus, il suffit de le <a href="#/scan">scanner</a> pour ouvrir sa fiche et enregistrer un prêt ou un retour.</p>
     <ul>

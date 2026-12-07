@@ -368,3 +368,12 @@ h1, h2 { font-weight: 800; letter-spacing: -0.01em; }
   .todo-list span { font-size: 0.78rem; padding: 3px 8px; }
   .todo-go { grid-row: 1; font-size: 1.4rem; }
 }
+
+/* Compteurs */
+.stats { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.stats span { background: var(--accent-soft); color: var(--accent-dark); border-radius: 999px; padding: 2px 9px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+.tiles { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 8px; margin: 16px 0 0; }
+.tiles div { background: var(--surface); border-radius: 16px; padding: 10px 4px; text-align: center; font-size: 0.8rem; color: var(--muted); box-shadow: var(--shadow); }
+.tiles b { display: block; font: 800 1.5rem/1.2 var(--round); color: var(--text); }
+.tiles .main, .tiles .main b { color: var(--sun-text); }
+.tiles .main { background: linear-gradient(120deg, #ffe08a, var(--sun)); }

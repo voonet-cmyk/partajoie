@@ -616,7 +616,7 @@ function viewItem(id) {
     ${photoBox(e, 'hero')}
     <div class="badges">${kindBadge(d.kind)}${statusBadge(d)}</div>
     <h1>${esc(d.title)}</h1>
-    <p class="muted">${esc(d.ownerName)} · ${esc(circleNames(e.dbs))}</p>
+    <p class="muted">${esc(d.ownerName)} · ${esc(circleNames(e.dbs))}<br>${statsHtml(S.personStats(d.ownerId))}</p>
     <dl class="facts">
       ${d.author ? `<div><dt>Auteur</dt><dd>${esc(d.author)}</dd></div>` : ''}
       ${d.category ? `<div><dt>Catégorie</dt><dd>${esc(d.category)}</dd></div>` : ''}
@@ -1009,9 +1009,25 @@ async function viewIsbn(raw) {
 
 // ---------- Cercles ----------
 
+const plural = (n, one, many = one + 's') => `${n} ${n > 1 ? many : one}`;
+
+// « 4 prêts · 2 emprunts », plus les dons et ventes s'il y en a.
+function statsHtml(s) {
+  const parts = [`🤲 ${plural(s.lent, 'prêt')}`, `🎒 ${plural(s.borrowed, 'emprunt')}`];
+  if (s.given) parts.push(`🎁 ${plural(s.given, 'don')}`);
+  if (s.sold) parts.push(`🏷️ ${plural(s.sold, 'vente')}`);
+  return `<span class="stats">${parts.map((p) => `<span>${p}</span>`).join('')}</span>`;
+}
+
+function circleStatsHtml({ total }) {
+  const tile = (n, one, many) => `<div><b>${n}</b>${n > 1 ? many : one}</div>`;
+  return `<div class="tiles"><div class="main"><b>${total.all}</b>${total.all > 1 ? 'transactions' : 'transaction'}</div>
+    ${tile(total.loans, 'prêt', 'prêts')}${tile(total.given, 'don', 'dons')}${tile(total.sold, 'vente', 'ventes')}</div>`;
+}
+
 function viewCircles() {
   const list = S.state.circles.map((c) => `<li><a class="row" href="#/circle/${esc(c.db)}"><span><strong>${esc(c.name)}</strong><br>
-    <span class="muted">${c.memberCount} Réutile${c.memberCount > 1 ? 's' : ''}${c.role === 'admin' ? ' · administrateur' : ''}</span></span><span aria-hidden="true">›</span></a></li>`).join('');
+    <span class="muted">${plural(c.memberCount, 'Réutile')} · ${plural(S.circleStats(c.db).total.all, 'transaction')}${c.role === 'admin' ? ' · administrateur' : ''}</span></span><span aria-hidden="true">›</span></a></li>`).join('');
   setView(`<div class="page">
     <h1>Mes cercles : Les Emprunteurs Agréés</h1>
     ${list ? `<ul class="rows">${list}</ul>` : '<p class="muted">Vous n\'appartenez à aucun groupe pour l\'instant.</p>'}
@@ -1041,9 +1057,10 @@ function viewCircle(db) {
   const admin = c.role === 'admin';
   const me = S.state.me.name;
   const members = S.membersOf(db).slice().sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
+  const stats = S.circleStats(db);
   const byName = Object.fromEntries(members.map((m) => [m.name, m.displayName]));
   const rows = members.map((m) => `<li class="row"><span><strong>${esc(m.displayName)}</strong>${m.name === me ? ' (vous)' : ''}<br>
-    <span class="muted">${m.role === 'admin' ? 'Administrateur' : 'Réutile'}${m.invitedBy && byName[m.invitedBy] ? ` · invité·e par ${esc(byName[m.invitedBy])}` : ''}</span></span>
+    <span class="muted">${m.role === 'admin' ? 'Administrateur' : 'Réutile'}${m.invitedBy && byName[m.invitedBy] ? ` · invité·e par ${esc(byName[m.invitedBy])}` : ''}</span><br>${statsHtml(stats.of(m.name))}</span>
     ${admin && m.name !== me ? `<span class="rowbtns"><button class="btn small" data-act="role" data-db="${esc(db)}" data-user="${esc(m.name)}" data-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? 'Retirer admin' : 'Nommer admin'}</button>
     <button class="btn small danger" data-act="kick" data-db="${esc(db)}" data-user="${esc(m.name)}" data-label="${esc(m.displayName)}">Retirer</button></span>` : ''}</li>`).join('');
   setView(`<div class="page">
@@ -1051,7 +1068,9 @@ function viewCircle(db) {
     <h1>${esc(c.name)}</h1>
     ${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}
     ${c.canInvite ? `<button class="btn primary" data-act="invite" data-db="${esc(db)}">➕ Inviter quelqu'un</button>` : '<p class="muted">Seuls les administrateurs peuvent inviter dans ce groupe.</p>'}
+    ${circleStatsHtml(stats)}
     <h2>Réutiles (${members.length})</h2>
+    <p class="muted">Compteurs de ce cercle, visibles par tous ses membres.</p>
     <ul class="rows">${rows}</ul>
     <h2>Installations</h2>
     <div id="hosts" data-db="${esc(db)}">${hostsCache[db] || '<p class="muted">Chargement…</p>'}</div>
@@ -1101,7 +1120,7 @@ function viewMe() {
   const me = S.state.me;
   setView(`<div class="page">
     <h1>Mon compte</h1>
-    <div class="panel"><strong>${esc(me.displayName)}</strong><br><span class="muted">Identifiant : ${esc(me.login || me.name)}</span></div>
+    <div class="panel"><strong>${esc(me.displayName)}</strong><br><span class="muted">Identifiant : ${esc(me.login || me.name)}</span><br>${statsHtml(S.personStats(me.name))}</div>
     ${me.serverAdmin ? '<div id="resets"></div>' : ''}
     <h2>Changer de mot de passe</h2>
     <form data-form="password" class="stack">
