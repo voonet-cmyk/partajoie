@@ -16,11 +16,12 @@ main() {
     case "$1" in
       --url) URL=${2:?}; shift 2 ;;
       --name) NAME=${2:?}; shift 2 ;;
+      --owner) OWNER=$(clean "${2:?}"); shift 2 ;;
       --port) PORT=${2:?}; shift 2 ;;
       --dir) DIR=${2:?}; shift 2 ;;
       --yes) YES=1; shift ;;
       --local) LOCAL=1; shift ;;
-      -h|--help) echo "Options : --url https://…  --local  --name \"Chez Paul\"  --port 8190  --dir dossier  --yes"; exit 0 ;;
+      -h|--help) echo "Options : --url https://…  --local  --name \"Chez Paul\"  --owner Paul  --port 8190  --dir dossier  --yes"; exit 0 ;;
       *) stop "Option inconnue : $1" ;;
     esac
   done
