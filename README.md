@@ -25,7 +25,13 @@ Données hébergées chez vous (CouchDB), organisées en **groupes d'Emprunteurs
 
 ## Installation
 
-`./install.sh` (installe, puis met à jour). Guide pas à pas pour un voisin : [GUIDE-VOISIN.md](GUIDE-VOISIN.md).
+Sur une machine Linux toujours allumée (Raspberry Pi 64 bits, mini-PC…), pour installer comme pour mettre à jour :
+
+```
+curl -fsSL https://raw.githubusercontent.com/voonet-cmyk/partajoie/main/install.sh | bash
+```
+
+Guide pas à pas pour un voisin : [GUIDE-VOISIN.md](GUIDE-VOISIN.md).
 
 Vérification de sécurité facultative, sur une installation neuve seulement : `./scripts/smoke-test.sh`.
 
@@ -42,7 +48,7 @@ Vérification de sécurité facultative, sur une installation neuve seulement : 
 
 ## Plusieurs installations, des groupes en commun
 
-Chaque voisin peut avoir sa propre installation ; on ne partage que les groupes choisis. Dans le groupe, un administrateur clique « Partager avec une autre installation » et envoie le code (24 h, usage unique). Le propriétaire de l'autre installation le colle dans « Agréés », « Héberger le groupe d'une autre installation ».
+Chaque voisin peut avoir sa propre installation ; on ne partage que les groupes choisis. Dans le groupe, un administrateur clique « Partager avec une autre installation » et envoie le code (24 h, usage unique). Le propriétaire de l'autre installation le colle dans « Mes cercles », « Héberger le groupe d'une autre installation ».
 
 - Chaque hôte a une copie complète et tire les nouveautés de tous les autres (`api/federation.js`). Pas de chef : si l'un s'arrête, les autres continuent, et il se rattrape à son retour.
 - Un hôte peut techniquement lire et modifier tout le groupe : ne partager qu'avec quelqu'un de confiance.
