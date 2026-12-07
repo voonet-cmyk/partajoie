@@ -9,7 +9,7 @@ import { helpHtml } from './help.js';
 const view = () => document.getElementById('view');
 let cleanup = null;
 let formPhoto = null; // { blob, remove }
-const ui = { q: '', kind: '', circle: '', cat: '', mine: false };
+const ui = { q: '', kind: '', circle: '', cat: '', mine: false, filters: false };
 
 // ---------- Aides générales ----------
 
@@ -167,15 +167,26 @@ function updateChrome(name) {
   updateBadge();
 }
 
+// Ce qui attend l'utilisateur. « badge » : compté dans la pastille de l'onglet Prêts.
+function todo() {
+  const me = S.state.me.name;
+  const loans = S.allLoans().map((l) => l.doc).filter((d) => !d.returnedAt);
+  const count = (arr, f) => arr.filter(f).length;
+  const late = (d) => d.status !== 'pending' && d.status !== 'declined' && isOverdue(d.dueAt);
+  const p = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  return [
+    ['📥', count(loans, (d) => d.borrowerId === me && d.status === 'pending'), 'objet à confirmer', 'objets à confirmer', true],
+    ['↩️', count(loans, (d) => d.returnStatus === 'pending' && d.returnBy !== me && (d.lenderId === me || d.borrowerId === me)), 'retour à confirmer', 'retours à confirmer', true],
+    ['🙋', count(S.allRequests(), (x) => x.doc.toUser === me && x.doc.status === 'pending'), 'demande reçue', 'demandes reçues', true],
+    ['⏰', count(loans, (d) => d.lenderId === me && isOverdue(d.dueAt)), 'objet à récupérer', 'objets à récupérer', true],
+    ['🎒', count(loans, (d) => d.borrowerId === me && late(d)), 'objet à rendre', 'objets à rendre', false],
+  ].filter((x) => x[1]).map(([icon, n, one, many, badge]) => ({ icon, n, text: p(n, one, many), badge }));
+}
+
 function updateBadge() {
   const b = document.getElementById('navbadge');
   if (!b || !S.state.me) return;
-  const me = S.state.me.name;
-  const pending = S.allRequests().filter((r) => r.doc.toUser === me && r.doc.status === 'pending').length;
-  const late = S.allLoans().filter((l) => l.doc.lenderId === me && !l.doc.returnedAt && isOverdue(l.doc.dueAt)).length;
-  const toValidate = S.allLoans().filter((l) => l.doc.borrowerId === me && l.doc.status === 'pending' && !l.doc.returnedAt).length;
-  const retConfirm = S.allLoans().filter((l) => !l.doc.returnedAt && l.doc.returnStatus === 'pending' && l.doc.returnBy !== me && (l.doc.lenderId === me || l.doc.borrowerId === me)).length;
-  const n = pending + late + toValidate + retConfirm;
+  const n = todo().reduce((t, x) => t + (x.badge ? x.n : 0), 0);
   b.hidden = n === 0;
   b.textContent = n;
 }
@@ -413,25 +424,50 @@ function viewHome() {
     ? `<select data-filter="circle" aria-label="Groupe"><option value="">Tous les Emprunteurs Agréés</option>${S.state.circles
         .map((c) => `<option value="${esc(c.db)}" ${ui.circle === c.db ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`
     : '';
-  const chips = [['', 'Tout'], ['give', 'Dons'], ['lend', 'Prêts'], ['sell', 'Ventes'], ['service', 'Services']]
-    .map(([k, l]) => `<button class="chip ${ui.kind === k ? 'on' : ''}" data-act="kind" data-kind="${k}">${l}</button>`).join('');
-  setView(`<div class="page">
-    <div class="searchbar"><input type="search" id="q" placeholder="Rechercher un objet, un service…" value="${esc(ui.q)}" aria-label="Rechercher"></div>
+  const chips = [['', '✨', 'Tout'], ['give', '🎁', 'Dons'], ['lend', '🔁', 'Prêts'], ['sell', '🏷️', 'Ventes'], ['service', '🤝', 'Services']]
+    .map(([k, i, l]) => `<button class="chip c-${k || 'all'} ${ui.kind === k ? 'on' : ''}" data-act="kind" data-kind="${k}" aria-pressed="${ui.kind === k}"><span aria-hidden="true">${i}</span> ${l}</button>`).join('');
+  const active = [ui.circle, ui.cat, ui.mine].filter(Boolean).length;
+  setView(`<div class="page home">
+    <div id="welcome"></div>
+    <div class="searchrow">
+      <input type="search" id="q" placeholder="Rechercher un objet, un service…" value="${esc(ui.q)}" aria-label="Rechercher">
+      <button class="btn filterbtn ${ui.filters || active ? 'on' : ''}" data-act="filters" aria-expanded="${ui.filters}" aria-label="Filtres">☰<span>Filtres</span>${active ? `<b>${active}</b>` : ''}</button>
+    </div>
     <div class="chips" role="group" aria-label="Type">${chips}</div>
-    <div class="filters">
+    <div class="filters panel" ${ui.filters ? '' : 'hidden'}>
       ${circleSel}
       <select data-filter="cat" aria-label="Catégorie"><option value="">Toutes catégories</option>${CATEGORIES
         .map((c) => `<option ${ui.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <label class="check"><input type="checkbox" data-filter="mine" ${ui.mine ? 'checked' : ''}> Mes objets</label>
+      <label class="check"><input type="checkbox" data-filter="mine" ${ui.mine ? 'checked' : ''}> Mes objets seulement</label>
+      ${active ? '<button class="btn small" data-act="filters-clear">Tout effacer</button>' : ''}
     </div>
     <div id="list"></div>
   </div>`);
   refreshList();
 }
 
+// Mot d'accueil et choses à faire ; masqués pendant une recherche.
+function fillWelcome() {
+  const box = document.getElementById('welcome');
+  if (!box) return;
+  const searching = ui.q.trim() || ui.kind || ui.circle || ui.cat || ui.mine;
+  box.hidden = !!searching;
+  if (searching) return;
+  const list = todo();
+  const html = `<h1 class="hello">Bonjour ${esc(S.state.me.displayName)} !</h1>
+    ${list.length
+      ? `<a class="todo" href="#/loans"><strong>On t'attend</strong><span class="todo-list">${list.map((x) => `<span>${x.icon} ${x.text}</span>`).join('')}</span><span class="todo-go" aria-hidden="true">›</span></a>`
+      : '<p class="muted hello-sub">Rien à faire pour l\'instant. Que vas-tu partager aujourd\'hui ?</p>'}`;
+  if (box.dataset.html !== html) {
+    box.dataset.html = html;
+    box.innerHTML = html;
+  }
+}
+
 function refreshList() {
   const box = document.getElementById('list');
   if (!box) return;
+  fillWelcome();
   const q = ui.q.trim().toLowerCase();
   let items = S.allItems().filter((e) => {
     const d = e.doc;
@@ -443,7 +479,9 @@ function refreshList() {
     if (q && !`${d.title} ${d.author || ''} ${d.isbn || ''} ${d.description || ''} ${d.category || ''} ${d.ownerName || ''}`.toLowerCase().includes(q)) return false;
     return true;
   });
-  items.sort((a, b) => (b.doc.updatedAt || '').localeCompare(a.doc.updatedAt || ''));
+  // Ce qui est disponible d'abord, puis le plus récent.
+  const free = (e) => (e.doc.status === 'available' ? 0 : 1);
+  items.sort((a, b) => free(a) - free(b) || (b.doc.createdAt || '').localeCompare(a.doc.createdAt || ''));
   if (!items.length) {
     box.innerHTML = empty('🔎', 'Aucun objet',
       ui.mine || ui.q || ui.kind || ui.cat || ui.circle
@@ -455,19 +493,27 @@ function refreshList() {
   const printBtn = ui.mine
     ? `<p class="right"><button class="btn small" data-act="print-all">🖨️ Imprimer les étiquettes QR</button></p>`
     : '';
-  box.innerHTML = printBtn + `<ul class="cards">${items.map(cardHtml).join('')}</ul>`;
+  const head = `<h2 class="listhead">${ui.mine ? 'Mes objets' : 'À partager près de chez toi'} <span>${items.length}</span></h2>`;
+  box.innerHTML = head + printBtn + `<ul class="cards">${items.map(cardHtml).join('')}</ul>`;
   hydratePhotos(box);
 }
 
+const isNew = (d) => d.createdAt && Date.now() - Date.parse(d.createdAt) < 7 * 86400_000;
+const knownKind = (k) => (Object.hasOwn(KINDS, k) ? k : 'other');
+
 function cardHtml(e) {
   const d = e.doc;
-  const price = d.kind === 'sell' && d.price !== null && d.price !== undefined && d.price !== '' ? ` · <strong>${fmtPrice(d.price)}</strong>` : '';
-  return `<li><a class="card" href="${itemHref(e.id)}">
-    ${photoBox(e)}
+  const price = d.kind === 'sell' && d.price !== null && d.price !== undefined && d.price !== '' ? `<b class="price">${fmtPrice(d.price)}</b>` : '';
+  const busy = d.status !== 'available';
+  return `<li><a class="card kind-${knownKind(d.kind)} ${busy ? 'busy' : ''}" href="${itemHref(e.id)}">
+    <div class="card-photo">
+      ${photoBox(e, 'photo')}
+      <span class="ribbon">${esc(KINDS[knownKind(d.kind)] ? KINDS[d.kind].label : d.kind)}</span>
+      ${busy ? `<span class="veil">${statusBadge(d)}</span>` : isNew(d) ? '<span class="new">Nouveau</span>' : ''}
+    </div>
     <div class="card-body">
-      <div class="badges">${kindBadge(d.kind)}${d.status !== 'available' ? statusBadge(d) : ''}</div>
       <h3>${esc(d.title)}</h3>
-      <p class="muted">${d.author ? `${esc(d.author)} · ` : ''}${esc(d.ownerName || '')}${price}${S.state.circles.length > 1 ? ` · ${esc(circleNames(e.dbs))}` : ''}</p>
+      <p class="who"><span class="dot" aria-hidden="true">${esc((d.ownerName || '?').slice(0, 1).toUpperCase())}</span><span class="name">${isMine(d) ? 'Toi' : esc(d.ownerName || '')}</span>${price}</p>
     </div></a></li>`;
 }
 
@@ -1220,6 +1266,14 @@ const actions = {
     ui.kind = el.dataset.kind;
     viewHome();
   },
+  filters() {
+    ui.filters = !ui.filters;
+    viewHome();
+  },
+  'filters-clear'() {
+    Object.assign(ui, { circle: '', cat: '', mine: false });
+    viewHome();
+  },
   'isbn-lookup'() {
     applyIsbn(document.getElementById('isbnInput').value);
   },
@@ -1733,7 +1787,7 @@ export function bindEvents() {
     if (t.dataset && t.dataset.filter) {
       const k = t.dataset.filter;
       ui[k] = k === 'mine' ? t.checked : t.value;
-      refreshList();
+      viewHome();
     }
     if (t.closest && t.closest('form[data-form="give"]')) {
       const gf = t.closest('form');
