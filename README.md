@@ -31,7 +31,7 @@ Sur une machine Linux toujours allumée (Raspberry Pi 64 bits, mini-PC…), pour
 curl -fsSL https://raw.githubusercontent.com/voonet-cmyk/partajoie/main/install.sh | bash
 ```
 
-Guide pas à pas pour un voisin : [GUIDE-VOISIN.md](GUIDE-VOISIN.md).
+Pas à pas complet, **avec les étapes Tailscale** : [GUIDE-VOISIN.md](GUIDE-VOISIN.md).
 
 Vérification de sécurité facultative, sur une installation neuve seulement : `./scripts/smoke-test.sh`.
 
@@ -43,7 +43,7 @@ Vérification de sécurité facultative, sur une installation neuve seulement : 
 
 - Sans HTTPS, l'appli fonctionne dans le navigateur, mais **le scanner intégré, l'installation sur l'écran d'accueil et le mode hors ligne sont désactivés** par les navigateurs.
 - L'appareil photo du téléphone peut quand même scanner les étiquettes : elles ouvrent la fiche dans le navigateur.
-- Pour le HTTPS, il vous faut un nom de domaine et soit un reverse proxy avec certificat (Let's Encrypt), soit un tunnel (par exemple Cloudflare Tunnel) qui redirige vers le port 8080 de vega. Le nom choisi doit être celui indiqué dans `PUBLIC_URL` du fichier `.env` : il sert aux liens d'invitation et aux QR codes. Si vous le modifiez, relancez `docker compose up -d`. **Les étiquettes déjà imprimées contiennent l'ancienne adresse** : choisissez-la définitive avant d'imprimer.
+- L'installateur crée une adresse https gratuite avec **Tailscale Funnel** : les étapes sont dans [GUIDE-VOISIN.md](GUIDE-VOISIN.md#2-les-étapes-tailscale). Avec un nom de domaine déjà relié (reverse proxy ou tunnel), utilisez `--url https://votre.adresse`. L'adresse est dans `PUBLIC_URL` du fichier `.env` et sert aux invitations et aux QR codes. **Les étiquettes déjà imprimées contiennent l'ancienne adresse** si vous la changez : choisissez-la avant d'imprimer.
 - N'ouvrez pas d'autres ports de la box que celui du proxy ou du tunnel. CouchDB n'est volontairement pas exposé : seul nginx le joint, et il ne laisse passer que les bases des Emprunteurs Agréés.
 
 ## Plusieurs installations, des groupes en commun

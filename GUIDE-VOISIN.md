@@ -18,17 +18,34 @@ Dans un terminal, sur cette machine :
 curl -fsSL https://raw.githubusercontent.com/voonet-cmyk/partajoie/main/install.sh | bash
 ```
 
-Appuyez sur Entrée pour accepter, donnez votre prénom, et laissez faire. Si un lien Tailscale s'affiche, ouvrez-le : c'est pour créer votre compte gratuit, puis accepter « Funnel ».
+Appuyez sur Entrée pour accepter, donnez votre prénom, et laissez faire. Il s'arrêtera une ou deux fois pour Tailscale : suivez l'étape 2.
 
 (Il faut d'abord `curl` : s'il manque, `sudo apt install curl`.)
 
-## 2. Scanner le QR code
+## 2. Les étapes Tailscale
+
+Tailscale donne à votre appli une adresse du type `https://nom-de-la-machine.xxxx.ts.net`, gratuite et accessible de partout.
+
+1. **Se connecter.** L'installateur affiche un lien `https://login.tailscale.com/…`. Ouvrez-le sur n'importe quel appareil (ordinateur ou téléphone) et connectez-vous avec Google, Microsoft, Apple ou GitHub : cela crée votre compte. Si la page propose « Connect », acceptez. L'installation reprend toute seule.
+2. **Accepter Funnel.** Un second lien peut s'afficher, pour autoriser l'adresse publique. Ouvrez-le avec le même compte et acceptez.
+3. **Patienter.** La première fois, l'adresse peut mettre dix minutes à fonctionner. Si l'installateur dit qu'elle ne répond pas encore, attendez, puis recollez la ligne de l'étape 1.
+4. **Désactiver l'expiration : à ne pas oublier !** Sinon, au bout de six mois, votre appli devient inaccessible. Ouvrez la [liste de vos machines](https://login.tailscale.com/admin/machines), menu **⋯** à droite de la machine, puis **Disable key expiry**.
+
+Vos voisins n'ont pas besoin de Tailscale : ils ouvrent simplement l'adresse. Ne renommez plus la machine ensuite, car l'adresse changerait, et les étiquettes déjà imprimées ne marcheraient plus.
+
+**Vous avez déjà un nom de domaine** qui mène à cette machine en https ? Passez-vous de Tailscale :
+
+```
+curl -fsSL https://raw.githubusercontent.com/voonet-cmyk/partajoie/main/install.sh | bash -s -- --url https://votre.adresse
+```
+
+## 3. Scanner le QR code
 
 À la fin, un QR code s'affiche. **Scannez-le avec votre téléphone**, choisissez un mot de passe : c'est fini. Touchez « Installer » pour mettre l'appli sur votre écran d'accueil.
 
 **Mot de passe oublié ?** Les personnes inscrites chez vous passent par l'écran de connexion, et vous validez leur demande dans « Mon compte ». Pour le vôtre, dans le dossier `partajoie` : `docker compose exec api node reset-password.js votre-identifiant`.
 
-## 3. Partager un groupe avec un voisin
+## 4. Partager un groupe avec un voisin
 
 **Pour recevoir le sien :**
 1. Il ouvre son groupe, touche « Partager avec une autre installation » et vous envoie le code **en privé**.
@@ -62,6 +79,8 @@ Ne remettez jamais la même sauvegarde en marche sur deux machines à la fois.
 ## En cas de problème
 
 - **« Adresse publique ne répond pas » :** la première fois, cela peut prendre dix minutes. Collez de nouveau la ligne d'installation.
+- **L'appli est devenue inaccessible après quelques mois :** l'accès Tailscale a sans doute expiré. Sur la machine elle-même (clavier et écran, ou réseau de la maison) : `sudo tailscale up --force-reauth`, ouvrez le lien, puis désactivez l'expiration (étape 2, point 4).
+- **« Tailscale n'a pas donné de nom à cette machine » :** activez « MagicDNS » dans la [page DNS de Tailscale](https://login.tailscale.com/admin/dns), puis recollez la ligne.
 - **« Installation injoignable » en collant un code :** l'une des deux adresses n'est pas accessible d'Internet. Essayez-les depuis un téléphone en 4G.
 - **« L'horloge d'une des deux installations est fausse » :** `sudo timedatectl set-ntp true`.
 - **« permission denied » avec docker :** mettez `sudo` devant la commande.
