@@ -23,29 +23,15 @@ Données hébergées chez vous (CouchDB), organisées en **groupes d'Emprunteurs
 - **Hors ligne** : l'appli et vos données restent consultables sans réseau, les modifications sont envoyées au retour du réseau.
 - Chaque groupe est une base de données à part : c'est ce qui permettra plus tard de répliquer un groupe vers un autre Raspberry Pi.
 
-## Installation sur vega
+## Installation
 
-Prérequis : Docker et Docker Compose installés.
+`./install.sh` (installe, puis met à jour). Guide pas à pas pour un voisin : [GUIDE-VOISIN.md](GUIDE-VOISIN.md).
 
-1. Copiez le dossier `partage` sur vega (par exemple dans `/opt/partage`).
-2. Générez la configuration (mots de passe aléatoires) en donnant l'adresse publique finale de l'appli :
-   ```
-   cd /opt/partage
-   ./setup.sh https://partage.exemple.fr
-   ```
-   Sans adresse, `http://localhost:8080` est utilisé (suffisant pour un premier essai sur vega).
-   Le script affiche le **code de création du premier compte** (il est aussi dans le fichier `.env`).
-3. Démarrez :
-   ```
-   docker compose up -d --build
-   ```
-4. Ouvrez `http://<adresse-de-vega>:8080`, cliquez sur « créez le premier compte », saisissez le code affiché à l'étape 2.
-5. **Vérification (recommandée, une seule fois)** : avant de créer d'autres comptes, lancez
-   ```
-   ./scripts/smoke-test.sh
-   ```
-   Il contrôle sur le vrai CouchDB que les droits fonctionnent (personne ne peut modifier l'objet d'un autre, un non-Réutile ne voit rien, l'administration de CouchDB est inaccessible depuis le web), puis supprime ses comptes de test.
-6. Créez votre premier groupe, ajoutez un objet, imprimez son étiquette.
+Vérification de sécurité facultative, sur une installation neuve seulement : `./scripts/smoke-test.sh`.
+
+## Simulation
+
+`demo/demo.sh start` crée deux installations fictives qui partagent un groupe (ports 8191 et 8192), avec objets, prêts et demandes. `demo/demo.sh panne camille` et `retour camille` simulent une panne, `stop` efface tout.
 
 ### Accès depuis les téléphones : il faut du HTTPS
 

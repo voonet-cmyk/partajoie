@@ -24,6 +24,8 @@ services:
       PUBLIC_URL: ${PUBLIC_URL}
       # Nom de cette installation, montré aux autres hôtes (par défaut : début de PUBLIC_URL)
       SERVER_NAME: ${SERVER_NAME:-}
+      # Essais uniquement : accepte des installations sans https
+      INSECURE_PEERS: ${INSECURE_PEERS:-}
       PORT: "3000"
 
   web:
