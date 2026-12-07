@@ -49,6 +49,7 @@ const sections = [
     <p><strong>Le point en haut de l'écran :</strong> vert, tout est à jour ; orange, synchronisation en cours ; rouge, pas de réseau.</p>
     <p>Sans réseau, vous pouvez continuer : vos changements partiront dès qu'il reviendra.</p>`],
   ['📱', "Installer l'appli sur son téléphone", `
+    <p>Touchez « Installer » dans le bandeau en haut de l'écran, ou le bouton dans <a href="#/me">Mon compte</a>. Sinon :</p>
     <ul>
       <li><strong>Android ou PC :</strong> menu du navigateur, puis « Installer l'application ».</li>
       <li><strong>iPhone :</strong> dans Safari, bouton Partager, puis « Sur l'écran d'accueil ».</li>

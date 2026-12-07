@@ -377,3 +377,10 @@ h1, h2 { font-weight: 800; letter-spacing: -0.01em; }
 .tiles b { display: block; font: 800 1.5rem/1.2 var(--round); color: var(--text); }
 .tiles .main, .tiles .main b { color: var(--sun-text); }
 .tiles .main { background: linear-gradient(120deg, #ffe08a, var(--sun)); }
+
+/* Bandeau d'installation */
+#installbar { max-width: 728px; margin: 12px auto 0; padding: 8px 8px 8px 16px; display: flex; align-items: center; gap: 8px; background: var(--accent-soft); color: var(--accent-dark); border-radius: 16px; font-weight: 600; font-size: 0.9rem; }
+#installbar[hidden] { display: none; }
+#installbar span { flex: 1; }
+.installx { font: inherit; border: 0; background: none; color: inherit; width: 36px; height: 36px; cursor: pointer; }
+@media (max-width: 760px) { #installbar { margin: 12px 16px 0; } }

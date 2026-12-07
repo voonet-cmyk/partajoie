@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Installe (ou met à jour) Partajoie sur cette machine.
 #
-#   ./install.sh                     pose les questions utiles
-#   ./install.sh --url https://…     adresse publique déjà prête (nom de domaine, reverse proxy)
-#   ./install.sh --local             essai sur cette machine et le réseau de la maison seulement
+#   curl -fsSL https://raw.githubusercontent.com/voonet-cmyk/partajoie/main/install.sh | bash
 #
-# Autres options : --name "Chez Paul"  --port 8190  --dir dossier  --yes (aucune question)
+# Options, après « bash -s -- » :
+#   --url https://…     adresse publique déjà prête (nom de domaine, reverse proxy)
+#   --local             essai sur cette machine et le réseau de la maison seulement
+#   --name "Chez Paul"  --port 8190  --dir dossier  --yes (aucune question)
 set -euo pipefail
 
 main() {
-  local REPO=https://github.com/voonet-cmyk/partajoie.git
-  local URL='' NAME='' PORT='' DIR='' YES='' LOCAL='' FUNNEL=''
+  local REPO=${PARTAJOIE_REPO:-https://github.com/voonet-cmyk/partajoie.git}
+  local URL='' NAME='' PORT='' DIR='' YES='' LOCAL='' FUNNEL='' OWNER=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --url) URL=${2:?}; shift 2 ;;
@@ -19,7 +20,7 @@ main() {
       --dir) DIR=${2:?}; shift 2 ;;
       --yes) YES=1; shift ;;
       --local) LOCAL=1; shift ;;
-      -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+      -h|--help) echo "Options : --url https://…  --local  --name \"Chez Paul\"  --port 8190  --dir dossier  --yes"; exit 0 ;;
       *) stop "Option inconnue : $1" ;;
     esac
   done
@@ -34,9 +35,34 @@ main() {
 
   local SUDO=''
   [ "$(id -u)" -eq 0 ] || SUDO=sudo
+  [ -z "$SUDO" ] || command -v sudo >/dev/null || stop "Il manque « sudo ». Relancez en tant qu'administrateur (root)."
+
+  # ---------- Une seule question avant de commencer ----------
+  DIR=${DIR:-}
+  local here=''
+  if [ -f "${BASH_SOURCE[0]:-}" ]; then here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); fi
+  [ -n "$here" ] && [ -f "$here/docker-compose.yml" ] || here=''
+  local target=${DIR:-${here:-$HOME/partajoie}} missing='' tailscale=''
+  [ -f "$target/.env" ] || [ -n "$LOCAL$URL" ] || tailscale=1
+  [ -n "$here" ] || command -v git >/dev/null || missing="$missing git"
+  command -v docker >/dev/null || missing="$missing Docker"
+  [ -z "$tailscale" ] || command -v tailscale >/dev/null || missing="$missing Tailscale"
+  if [ -n "$missing" ] || [ -n "$tailscale" ]; then
+    say "🌱 Installation de Partajoie dans $target"
+    [ -z "$missing" ] || echo "   • Programmes à installer, avec leurs scripts officiels :$missing"
+    if [ -n "$tailscale" ]; then
+      echo "   • Adresse https gratuite, avec Tailscale Funnel : l'appli sera accessible depuis Internet,"
+      echo "     à une adresse qui contient le nom de cette machine ($(hostname)). Rien à régler sur la box."
+    fi
+    ask "On y va ?" || stop "Installation annulée, rien n'a été changé."
+  fi
+  if [ -n "$missing" ] && [ -z "${missing##* git*}" ]; then
+    command -v apt-get >/dev/null || stop "Il manque « git » : installez-le, puis relancez."
+    $SUDO apt-get update -qq && $SUDO apt-get install -y -qq git >/dev/null
+  fi
 
   if ! command -v docker >/dev/null; then
-    ask "Docker n'est pas installé. L'installer maintenant (script officiel get.docker.com) ?" || stop "Docker est nécessaire."
+    say "Installation de Docker…"
     local tmp; tmp=$(mktemp)
     curl -fsSL https://get.docker.com -o "$tmp"
     $SUDO sh "$tmp"
@@ -47,12 +73,13 @@ main() {
     $SUDO docker info >/dev/null 2>&1 || stop "Docker ne répond pas. Est-il démarré ? (sudo systemctl start docker)"
     DOCKER="$SUDO docker"
   fi
+  if ! $DOCKER compose version >/dev/null 2>&1 && command -v apt-get >/dev/null; then
+    $SUDO apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1 || $SUDO apt-get install -y -qq docker-compose-v2 >/dev/null 2>&1 || true
+  fi
   $DOCKER compose version >/dev/null 2>&1 || stop "Il manque Docker Compose (paquet docker-compose-plugin)."
 
   # ---------- Programme ----------
-  local here=''
-  if [ -f "${BASH_SOURCE[0]:-}" ]; then here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); fi
-  if [ -n "$here" ] && [ -f "$here/docker-compose.yml" ]; then
+  if [ -n "$here" ]; then
     DIR=${DIR:-$here}
     mkdir -p "$DIR"
     DIR=$(cd "$DIR" && pwd)
@@ -70,7 +97,6 @@ main() {
       say "Mise à jour du programme dans $DIR"
       git -C "$DIR" pull --ff-only
     else
-      command -v git >/dev/null || stop "Il manque « git ». Installez-le, par exemple : sudo apt install git"
       git clone -q "$REPO" "$DIR"
     fi
   fi
@@ -102,10 +128,12 @@ main() {
       case "$URL" in https://*) ;; *) stop "L'adresse publique doit commencer par https://" ;; esac
     fi
     if [ -z "$NAME" ] && [ -z "$YES" ]; then
-      printf "\nNom de votre installation, montré à vos voisins (ex. Chez Paul) : " >/dev/tty
-      read -r NAME </dev/tty
+      printf "\nVotre prénom : " >/dev/tty
+      read -r OWNER </dev/tty
+      OWNER=$(clean "$OWNER")
+      [ -z "$OWNER" ] || NAME="Chez $OWNER"
     fi
-    NAME=$(printf '%s' "${NAME:-$(hostname)}" | tr -d '"$`\\\n' | cut -c1-40)
+    NAME=$(clean "${NAME:-$(hostname)}")
     (
       umask 077
       cat > .env <<EOF
@@ -118,6 +146,8 @@ SETUP_CODE=$(rand 4)
 # Adresse publique de l'appli (liens d'invitation, QR codes, liaison avec les autres installations).
 PUBLIC_URL=${URL%/}
 SERVER_NAME="$NAME"
+# Prénom à appeler en cas de mot de passe oublié.
+OWNER_NAME="$OWNER"
 WEB_PORT=$BIND
 EOF
     )
@@ -134,36 +164,28 @@ EOF
   if [ -n "$FUNNEL" ]; then
     say "Ouverture de l'adresse publique avec Tailscale Funnel…"
     echo "   Si Tailscale affiche un lien, ouvrez-le et acceptez d'activer Funnel."
-    $SUDO tailscale funnel --bg "--https=$FUNNEL" "http://127.0.0.1:$port_spec"
+    $SUDO tailscale funnel --bg "--https=$FUNNEL" "http://127.0.0.1:$port_spec" || say "⚠️  Tailscale n'a pas ouvert l'adresse. Suivez son message ci-dessus, puis relancez la même commande."
   fi
   if [ "${public#https}" != "$public" ]; then
     if wait_for "$public/api/peer/hello" 90; then say "✅ Adresse publique vérifiée : $public"
-    else say "⚠️  $public ne répond pas encore. Attendez quelques minutes, puis relancez $DIR/install.sh"; fi
+    else say "⚠️  $public ne répond pas encore. Attendez quelques minutes, puis relancez la même commande."; fi
   fi
 
   say "✅ Partajoie est installé dans $DIR"
   if grep -q '"setupNeeded":true' <<<"$(curl -fsS "http://127.0.0.1:$port_spec/api/status")"; then
-    cat <<EOF
-
-   1. Ouvrez        $public
-   2. Cliquez sur   « créez le premier compte »
-   3. Code          $(value SETUP_CODE)
-
-EOF
+    local link; link="$public/#/signup/$(value SETUP_CODE)"
+    say "👉 Dernière étape : créez votre compte. Scannez ce QR code avec votre téléphone, ou ouvrez le lien."
+    echo
+    qr "$link"
+    printf '\n   %s\n\n   Ce lien est personnel : il vous rend propriétaire de l'\''installation.\n\n' "$link"
   fi
-  echo "   Mettre à jour : relancez ce script.    Arrêter : cd $DIR && $DOCKER compose down"
+  echo "   Mettre à jour : relancez la même commande.    Arrêter : cd $DIR && $DOCKER compose down"
 }
 
 # Adresse https publique gratuite, sans toucher à la box.
 setup_tailscale() {
-  cat <<'EOF'
-
-Pour les téléphones et pour relier votre installation à celles de vos voisins, il faut une adresse
-publique en https. Le plus simple est Tailscale Funnel : gratuit, sans toucher à votre box.
-(Vous avez déjà un nom de domaine ? Relancez avec --url https://votre.adresse)
-EOF
   if ! command -v tailscale >/dev/null; then
-    ask "Tailscale n'est pas installé. L'installer maintenant (script officiel tailscale.com) ?" || stop "Relancez avec --url, ou --local pour un simple essai."
+    say "Installation de Tailscale…"
     local tmp; tmp=$(mktemp)
     curl -fsSL https://tailscale.com/install.sh -o "$tmp"
     sh "$tmp"
@@ -183,10 +205,7 @@ EOF
   [ -n "$FUNNEL" ] || stop "Les trois ports publics de Tailscale (443, 8443, 10000) sont déjà pris."
   URL="https://$host"
   [ "$FUNNEL" = 443 ] || URL="$URL:$FUNNEL"
-  echo
-  echo "Adresse publique : $URL"
-  echo "Elle sera visible sur Internet et imprimée sur vos étiquettes : ne la changez plus ensuite."
-  ask "Continuer avec cette adresse ?" || stop "Installation annulée, rien n'a été ouvert."
+  say "Votre adresse : $URL"
 }
 
 say()  { printf '\n%s\n' "$*"; }
@@ -197,6 +216,20 @@ ask()  {
   printf '\n%s [O/n] ' "$1" >/dev/tty
   read -r r </dev/tty
   case "$r" in [nN]*) return 1 ;; esac
+}
+clean() { printf '%s' "$1" | tr -d '"$`\\\n\r' | head -c 40; }
+# QR code dans le terminal, dessiné par la bibliothèque de l'appli. Facultatif : le lien suffit.
+qr() {
+  { cat web/vendor/qrcode.js; cat <<'JS'
+;const q = qrcode(0, 'L'); q.addData(process.argv[2]); q.make();
+const n = q.getModuleCount(), on = (r, c) => r >= 0 && c >= 0 && r < n && c < n && q.isDark(r, c);
+for (let r = -2; r < n + 2; r += 2) {
+  let s = '   \x1b[30;107m';
+  for (let c = -2; c < n + 2; c++) s += on(r, c) ? (on(r + 1, c) ? '█' : '▀') : on(r + 1, c) ? '▄' : ' ';
+  console.log(s + '\x1b[0m');
+}
+JS
+  } | $DOCKER compose exec -T api node --input-type=commonjs - "$1" 2>/dev/null || true
 }
 rand() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 value() { sed -n "s/^$1=//p" .env | tr -d '"'; }

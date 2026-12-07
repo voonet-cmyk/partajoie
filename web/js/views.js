@@ -5,6 +5,7 @@ import {
 } from './util.js';
 import { startCamera } from './scanner.js';
 import { helpHtml } from './help.js';
+import { renderInstall, install, installLater, installHelp } from './install.js';
 
 const view = () => document.getElementById('view');
 let cleanup = null;
@@ -129,6 +130,7 @@ function shell() {
       <a class="helpbtn" href="#/help" aria-label="Aide" title="Aide">?</a>
       <a class="avatar" href="#/me" id="avatar" aria-label="Mon compte"></a>
     </header>
+    <div id="installbar" hidden></div>
     <main id="view" tabindex="-1"></main>
     <nav class="bottomnav" aria-label="Navigation">
       <a href="#/" data-nav=""><span>📦</span>Objets</a>
@@ -146,6 +148,7 @@ function bare(html) {
 }
 
 function updateChrome(name) {
+  renderInstall();
   const dot = document.getElementById('syncdot');
   if (dot) {
     const s = S.state.sync;
@@ -371,10 +374,10 @@ async function viewSignup(code) {
       <h1>${setup ? 'Premier compte' : 'Créer un compte'}</h1>
       ${invite}
       <form data-form="signup" class="stack" data-setup="${setup ? '1' : ''}">
-        <label>${setup ? 'Code de création du premier compte (fichier .env du serveur)' : "Le code d'invitation"}
+        <label ${code && !invite.includes('notice err') ? 'hidden' : ''}>${setup ? "Le code affiché à la fin de l'installation" : "Le code d'invitation"}
           <input name="code" value="${esc(code || '')}" autocapitalize="characters" autocomplete="off" required>
         </label>
-        <label>Votre prénom ou nom affiché<input name="displayName" maxlength="40" required></label>
+        <label>Votre prénom<input name="displayName" maxlength="40" autocomplete="given-name" required></label>
         <label>Identifiant de connexion
           <input name="username" autocapitalize="none" autocomplete="username" pattern="[a-z0-9][a-z0-9_.\\-]{2,29}" required>
           <small>3 à 30 caractères : minuscules, chiffres, point, tiret.</small>
@@ -385,6 +388,13 @@ async function viewSignup(code) {
       </form>
       <p class="center"><a href="#/login">J'ai déjà un compte</a></p>
     </div>`);
+  // L'identifiant se remplit d'après le prénom, tant qu'on n'y a pas touché.
+  const f = document.querySelector('form[data-form=signup]');
+  let touched = false;
+  f.username.addEventListener('input', () => { touched = true; });
+  f.displayName.addEventListener('input', () => {
+    if (!touched) f.username.value = f.displayName.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+  });
 }
 
 async function viewJoin(code) {
@@ -1129,7 +1139,7 @@ function viewMe() {
       <button class="btn" type="submit">Modifier</button>
     </form>
     <h2>Installer l'appli</h2>
-    <p class="muted">Android / PC (Chrome, Edge) : menu du navigateur → « Installer l'application ». iPhone (Safari) : bouton Partager → « Sur l'écran d'accueil ».</p>
+    <button class="btn" data-act="install">📲 Mettre Partajoie sur l'écran d'accueil</button>
     <h2>Session</h2>
     <button class="btn danger" data-act="logout">Se déconnecter</button>
     <p class="muted">La déconnexion efface aussi les données stockées sur cet appareil.</p>
@@ -1500,6 +1510,13 @@ const actions = {
       /* annulé */
     }
   },
+  'install': async () => {
+    if (await install()) return;
+    document.getElementById('installdlg')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="installdlg"><h2>Installer l'appli</h2>${installHelp}<form method="dialog"><button class="btn primary">J'ai compris</button></form></dialog>`);
+    document.getElementById('installdlg').showModal();
+  },
+  'install-later': () => installLater(),
   'reset-restart'() {
     localStorage.removeItem(RESET_KEY);
     route();
