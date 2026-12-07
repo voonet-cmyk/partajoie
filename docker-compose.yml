@@ -1,0 +1,37 @@
+services:
+  couchdb:
+    image: couchdb:3
+    restart: unless-stopped
+    environment:
+      COUCHDB_USER: ${COUCHDB_USER}
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
+      COUCHDB_SECRET: ${COUCHDB_SECRET}
+    volumes:
+      - ./data/couchdb:/opt/couchdb/data
+      - ./couchdb/local.ini:/opt/couchdb/etc/local.d/10-partage.ini
+    # Pas de port publié : seul nginx (réseau interne Docker) peut l'atteindre.
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    depends_on:
+      - couchdb
+    environment:
+      COUCHDB_URL: http://couchdb:5984
+      COUCHDB_USER: ${COUCHDB_USER}
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
+      SETUP_CODE: ${SETUP_CODE}
+      PUBLIC_URL: ${PUBLIC_URL}
+      PORT: "3000"
+
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+      - couchdb
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro

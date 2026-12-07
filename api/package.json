@@ -1,0 +1,13 @@
+{
+  "name": "partage-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "API de gestion (comptes, cercles, invitations) pour l'appli de partage entre voisins",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

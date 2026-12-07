@@ -1,0 +1,1498 @@
+// Écrans de l'application.
+import * as S from './store.js';
+import {
+  esc, api, toast, qrSvg, resizeImage, fmtDate, fmtShort, fmtPrice, isOverdue, toIsbn13, KINDS, CATEGORIES,
+} from './util.js';
+import { startCamera } from './scanner.js';
+
+const view = () => document.getElementById('view');
+let cleanup = null;
+let formPhoto = null; // { blob, remove }
+const ui = { q: '', kind: '', circle: '', cat: '', mine: false };
+
+// ---------- Aides générales ----------
+
+export function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+let lastRendered = '';
+function setView(html) {
+  view().innerHTML = html;
+  hydratePhotos(view());
+  if (location.hash !== lastRendered) window.scrollTo(0, 0);
+  lastRendered = location.hash;
+}
+
+function baseUrl() {
+  const u = S.state.publicUrl || '';
+  return /localhost|127\.0\.0\.1/.test(u) ? location.origin : u.replace(/\/+$/, '');
+}
+const itemUrl = (id) => `${baseUrl()}/#/item/${encodeURIComponent(id)}`;
+const labelCode = (id) => String(id).replace(/^item:/, '').slice(-5).toUpperCase();
+const itemHref = (id) => `#/item/${encodeURIComponent(id)}`;
+const isMine = (doc) => S.state.me && doc.ownerId === S.state.me.name;
+
+async function hydratePhotos(root) {
+  const els = root.querySelectorAll('[data-photo]');
+  for (const el of els) {
+    const [db, id, ver] = el.dataset.photo.split('|');
+    const url = await S.photoUrl(db, id, ver);
+    if (url && el.isConnected) {
+      el.innerHTML = `<img src="${url}" alt="" loading="lazy">`;
+    }
+  }
+}
+
+function photoBox(entry, cls = 'thumb') {
+  const d = entry.doc;
+  if (!d.hasPhoto) return `<div class="${cls} nophoto" aria-hidden="true">${kindEmoji(d.kind)}</div>`;
+  return `<div class="${cls}" data-photo="${esc(entry.dbs[0])}|${esc(entry.id)}|${esc(d.updatedAt || '')}"></div>`;
+}
+
+function kindEmoji(k) {
+  return { give: '🎁', lend: '🔧', sell: '🏷️', service: '🤝' }[k] || '📦';
+}
+
+const kindBadge = (k) => `<span class="badge ${KINDS[k] ? KINDS[k].cls : ''}">${esc(KINDS[k] ? KINDS[k].label : k)}</span>`;
+
+function statusBadge(doc) {
+  if (doc.status === 'loaned') return '<span class="badge st-loaned">Prêté</span>';
+  if (doc.status === 'reserved') return '<span class="badge st-loaned">Réservé</span>';
+  if (doc.status === 'gone') return `<span class="badge st-gone">${doc.goneKind === 'sold' ? 'Vendu' : 'Donné'}</span>`;
+  return '<span class="badge st-ok">Disponible</span>';
+}
+
+function loanOf(entry) {
+  if (!entry.doc.currentLoanId) return null;
+  const l = S.allLoans().find((x) => x.id === entry.doc.currentLoanId);
+  return l ? l.doc : null;
+}
+
+const isGift = (l) => l.doc.kind === 'gift';
+
+// Retour déclaré par l'une des parties : l'autre doit confirmer.
+function returnPanel(loan, me) {
+  if (!loan || loan.returnStatus !== 'pending' || loan.returnedAt) return '';
+  const other = loan.lenderId === me ? loan.borrowerName : loan.lenderName;
+  if (loan.returnBy === me) {
+    return `<div class="panel">⏳ Vous avez déclaré le retour : <strong>${esc(other)}</strong> doit le confirmer.
+      <div class="actions"><button class="btn" data-act="return-reject" data-id="${esc(loan._id)}">Retirer ma déclaration</button></div></div>`;
+  }
+  return `<div class="panel warn"><strong>${esc(other)}</strong> indique ${loan.lenderId === me ? 'vous avoir rendu cet objet' : 'avoir récupéré cet objet'}. Est-ce exact ?
+    <div class="actions"><button class="btn primary" data-act="return-confirm" data-id="${esc(loan._id)}">✅ Oui, c'est exact</button>
+    <button class="btn" data-act="return-reject" data-id="${esc(loan._id)}">Pas encore</button></div></div>`;
+}
+
+function circleNames(dbs) {
+  return dbs.map((d) => S.circleName(d)).join(', ');
+}
+
+function empty(icon, title, text, action = '') {
+  return `<div class="empty"><div class="empty-icon" aria-hidden="true">${icon}</div><h2>${esc(title)}</h2><p>${text}</p>${action}</div>`;
+}
+
+function dialog(html) {
+  closeDialog();
+  const dlg = document.createElement('dialog');
+  dlg.id = 'dlg';
+  dlg.innerHTML = html;
+  document.body.appendChild(dlg);
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg) closeDialog();
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+  return dlg;
+}
+function closeDialog() {
+  const d = document.getElementById('dlg');
+  if (d) {
+    d.close();
+    d.remove();
+  }
+}
+
+// ---------- Coque de l'appli ----------
+
+function shell() {
+  if (document.querySelector('.topbar')) return;
+  document.getElementById('app').innerHTML = `
+    <header class="topbar">
+      <a class="brand" href="#/">Partajoie</a>
+      <span id="syncdot" class="syncdot" title="Synchronisation"></span>
+      <a class="avatar" href="#/me" id="avatar" aria-label="Mon compte"></a>
+    </header>
+    <main id="view" tabindex="-1"></main>
+    <nav class="bottomnav" aria-label="Navigation">
+      <a href="#/" data-nav=""><span>📦</span>Objets</a>
+      <a href="#/loans" data-nav="loans"><span>🔁</span>Prêts<b id="navbadge" hidden></b></a>
+      <a href="#/new" data-nav="new" class="plus"><span>＋</span>Ajouter</a>
+      <a href="#/scan" data-nav="scan"><span>📷</span>Scanner</a>
+      <a href="#/circles" data-nav="circles"><span>👥</span>Agréés</a>
+    </nav>`;
+}
+
+function bare(html) {
+  document.getElementById('app').innerHTML = `<div class="bare" id="bare">${html}</div>`;
+}
+
+function updateChrome(name) {
+  const dot = document.getElementById('syncdot');
+  if (dot) {
+    const s = S.state.sync;
+    dot.className = 'syncdot ' + s;
+    dot.title = { ok: 'Synchronisé', active: 'Synchronisation…', offline: 'Hors ligne : vos modifications seront envoyées au retour du réseau', idle: '' }[s] || '';
+    dot.textContent = s === 'offline' ? 'Hors ligne' : '';
+  }
+  const av = document.getElementById('avatar');
+  if (av && S.state.me) av.textContent = S.state.me.displayName.slice(0, 1).toUpperCase();
+  document.querySelectorAll('.bottomnav a').forEach((a) => {
+    const n = a.dataset.nav;
+    a.classList.toggle('on', n === name || (n === 'circles' && name === 'circle'));
+  });
+  updateBadge();
+}
+
+function updateBadge() {
+  const b = document.getElementById('navbadge');
+  if (!b || !S.state.me) return;
+  const me = S.state.me.name;
+  const pending = S.allRequests().filter((r) => r.doc.toUser === me && r.doc.status === 'pending').length;
+  const late = S.allLoans().filter((l) => l.doc.lenderId === me && !l.doc.returnedAt && isOverdue(l.doc.dueAt)).length;
+  const toValidate = S.allLoans().filter((l) => l.doc.borrowerId === me && l.doc.status === 'pending' && !l.doc.returnedAt).length;
+  const retConfirm = S.allLoans().filter((l) => !l.doc.returnedAt && l.doc.returnStatus === 'pending' && l.doc.returnBy !== me && (l.doc.lenderId === me || l.doc.borrowerId === me)).length;
+  const n = pending + late + toValidate + retConfirm;
+  b.hidden = n === 0;
+  b.textContent = n;
+}
+
+// ---------- Routage ----------
+
+export async function route() {
+  if (cleanup) {
+    cleanup();
+    cleanup = null;
+  }
+  closeDialog();
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map((p) => {
+    try {
+      return decodeURIComponent(p);
+    } catch {
+      return p;
+    }
+  });
+  const name = parts[0] || '';
+  const open = ['login', 'signup', 'join'];
+  if (!S.state.me && !open.includes(name)) {
+    sessionStorage.setItem('partage.after', location.hash);
+    return go('#/login');
+  }
+  try {
+    if (name === 'login') return await viewLogin();
+    if (name === 'signup') return await viewSignup(parts[1]);
+    if (name === 'join') return await viewJoin(parts[1]);
+    shell();
+    updateChrome(name);
+    if (name === '') return viewHome();
+    if (name === 'item') return viewItem(parts[1]);
+    if (name === 'new') return viewForm(null, parts[1]);
+    if (name === 'isbn') return viewIsbn(parts[1]);
+    if (name === 'labels') return viewLabels();
+    if (name === 'give') return viewGive(parts[1]);
+    if (name === 'edit') return viewForm(parts[1]);
+    if (name === 'loans') return viewLoans();
+    if (name === 'scan') return viewScan();
+    if (name === 'circles') return viewCircles();
+    if (name === 'circle') return viewCircle(parts[1]);
+    if (name === 'me') return viewMe();
+    go('#/');
+  } catch (e) {
+    console.error(e);
+    toast(e.message || 'Erreur', 'err');
+  }
+}
+
+// Rafraîchit l'écran courant quand les données changent.
+export function onStoreChange() {
+  if (!S.state.me) return;
+  updateChrome(location.hash.replace(/^#\/?/, '').split('/')[0]);
+  const name = location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (document.getElementById('dlg')) return;
+  const ae = document.activeElement;
+  if (ae && ae.closest && ae.closest('#view') && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName) && name !== '') return;
+  if (name === '') return refreshList();
+  if (['item', 'loans', 'circles', 'circle'].includes(name)) route();
+}
+
+// ---------- Connexion / inscription ----------
+
+async function viewLogin() {
+  let setup = false;
+  try {
+    setup = (await api('GET', '/status')).setupNeeded;
+  } catch {
+    /* hors ligne */
+  }
+  bare(`
+    <div class="auth">
+      <h1>Partajoie</h1>
+      <p class="lead">Prêtez, donnez et vendez entre voisins, amis et famille.</p>
+      ${setup ? '<div class="notice">Première utilisation : <a href="#/signup">créez le premier compte</a>.</div>' : ''}
+      <form data-form="login" class="stack">
+        <label>Identifiant<input name="username" autocomplete="username" autocapitalize="none" required></label>
+        <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary" type="submit">Se connecter</button>
+      </form>
+      <p class="center"><a href="#/signup">J'ai un code d'invitation</a></p>
+    </div>`);
+}
+
+async function viewSignup(code) {
+  let setup = false;
+  try {
+    setup = (await api('GET', '/status')).setupNeeded;
+  } catch {
+    /* hors ligne */
+  }
+  let invite = '';
+  if (code && !setup) {
+    try {
+      const i = await api('GET', '/invites/' + encodeURIComponent(code));
+      invite = `<div class="notice"><strong>${esc(i.inviterName)}</strong> vous invite${i.circleName ? ` dans le groupe <strong>${esc(i.circleName)}</strong>` : ''}.</div>`;
+    } catch (e) {
+      invite = `<div class="notice err">${esc(e.message)}</div>`;
+    }
+  }
+  bare(`
+    <div class="auth">
+      <h1>${setup ? 'Premier compte' : 'Créer un compte'}</h1>
+      ${invite}
+      <form data-form="signup" class="stack" data-setup="${setup ? '1' : ''}">
+        <label>${setup ? 'Code de création du premier compte (fichier .env du serveur)' : "Le code d'invitation"}
+          <input name="code" value="${esc(code || '')}" autocapitalize="characters" autocomplete="off" required>
+        </label>
+        <label>Votre prénom ou nom affiché<input name="displayName" maxlength="40" required></label>
+        <label>Identifiant de connexion
+          <input name="username" autocapitalize="none" autocomplete="username" pattern="[a-z0-9][a-z0-9_.\\-]{2,29}" required>
+          <small>3 à 30 caractères : minuscules, chiffres, point, tiret.</small>
+        </label>
+        <label>Mot de passe<input name="password" type="password" minlength="8" autocomplete="new-password" required>
+          <small>8 caractères minimum.</small></label>
+        <button class="btn primary" type="submit">Créer mon compte</button>
+      </form>
+      <p class="center"><a href="#/login">J'ai déjà un compte</a></p>
+    </div>`);
+}
+
+async function viewJoin(code) {
+  if (!S.state.me) {
+    sessionStorage.setItem('partage.pendingJoin', code || '');
+    return viewSignup(code);
+  }
+  let info;
+  try {
+    info = await api('GET', '/invites/' + encodeURIComponent(code));
+  } catch (e) {
+    shell();
+    updateChrome('circles');
+    return setView(`<div class="page">${empty('⚠️', 'Invitation invalide', esc(e.message), '<a class="btn" href="#/circles">Retour aux Emprunteurs Agréés</a>')}</div>`);
+  }
+  shell();
+  updateChrome('circles');
+  setView(`<div class="page">
+    <h1>Invitation</h1>
+    <div class="panel">
+      <p><strong>${esc(info.inviterName)}</strong> vous invite à rejoindre le groupe <strong>${esc(info.circleName || '')}</strong>.</p>
+      <p class="muted">Les Réutiles de ce groupe pourront voir les objets que vous y publiez.</p>
+      <button class="btn primary" data-act="join" data-code="${esc(code)}">Rejoindre ce groupe</button>
+      <a class="btn" href="#/circles">Plus tard</a>
+    </div></div>`);
+}
+
+// ---------- Liste des objets ----------
+
+function viewHome() {
+  if (!S.state.circles.length) {
+    return setView(`<div class="page">${empty('👥', 'Commencez par un groupe',
+      "Les Emprunteurs Agréés sont des groupes de confiance (famille, rue, quartier…). Créez le vôtre, puis invitez vos proches avec un code.",
+      '<a class="btn primary" href="#/circles">Créer ou rejoindre un groupe</a>')}</div>`);
+  }
+  const circleSel = S.state.circles.length > 1
+    ? `<select data-filter="circle" aria-label="Groupe"><option value="">Tous les Emprunteurs Agréés</option>${S.state.circles
+        .map((c) => `<option value="${esc(c.db)}" ${ui.circle === c.db ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`
+    : '';
+  const chips = [['', 'Tout'], ['give', 'Dons'], ['lend', 'Prêts'], ['sell', 'Ventes'], ['service', 'Services']]
+    .map(([k, l]) => `<button class="chip ${ui.kind === k ? 'on' : ''}" data-act="kind" data-kind="${k}">${l}</button>`).join('');
+  setView(`<div class="page">
+    <div class="searchbar"><input type="search" id="q" placeholder="Rechercher un objet, un service…" value="${esc(ui.q)}" aria-label="Rechercher"></div>
+    <div class="chips" role="group" aria-label="Type">${chips}</div>
+    <div class="filters">
+      ${circleSel}
+      <select data-filter="cat" aria-label="Catégorie"><option value="">Toutes catégories</option>${CATEGORIES
+        .map((c) => `<option ${ui.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <label class="check"><input type="checkbox" data-filter="mine" ${ui.mine ? 'checked' : ''}> Mes objets</label>
+    </div>
+    <div id="list"></div>
+  </div>`);
+  refreshList();
+}
+
+function refreshList() {
+  const box = document.getElementById('list');
+  if (!box) return;
+  const q = ui.q.trim().toLowerCase();
+  let items = S.allItems().filter((e) => {
+    const d = e.doc;
+    if (!ui.mine && d.status === 'gone') return false;
+    if (ui.mine && !isMine(d)) return false;
+    if (ui.kind && d.kind !== ui.kind) return false;
+    if (ui.cat && d.category !== ui.cat) return false;
+    if (ui.circle && !e.dbs.includes(ui.circle)) return false;
+    if (q && !`${d.title} ${d.author || ''} ${d.isbn || ''} ${d.description || ''} ${d.category || ''} ${d.ownerName || ''}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  items.sort((a, b) => (b.doc.updatedAt || '').localeCompare(a.doc.updatedAt || ''));
+  if (!items.length) {
+    box.innerHTML = empty('🔎', 'Aucun objet',
+      ui.mine || ui.q || ui.kind || ui.cat || ui.circle
+        ? 'Aucun résultat avec ces filtres.'
+        : 'Les objets publiés dans vos Emprunteurs Agréés apparaîtront ici.',
+      '<a class="btn primary" href="#/new">Ajouter un objet</a>');
+    return;
+  }
+  const printBtn = ui.mine
+    ? `<p class="right"><button class="btn small" data-act="print-all">🖨️ Imprimer les étiquettes QR</button></p>`
+    : '';
+  box.innerHTML = printBtn + `<ul class="cards">${items.map(cardHtml).join('')}</ul>`;
+  hydratePhotos(box);
+}
+
+function cardHtml(e) {
+  const d = e.doc;
+  const price = d.kind === 'sell' && d.price !== null && d.price !== undefined && d.price !== '' ? ` · <strong>${fmtPrice(d.price)}</strong>` : '';
+  return `<li><a class="card" href="${itemHref(e.id)}">
+    ${photoBox(e)}
+    <div class="card-body">
+      <div class="badges">${kindBadge(d.kind)}${d.status !== 'available' ? statusBadge(d) : ''}</div>
+      <h3>${esc(d.title)}</h3>
+      <p class="muted">${d.author ? `${esc(d.author)} · ` : ''}${esc(d.ownerName || '')}${price}${S.state.circles.length > 1 ? ` · ${esc(circleNames(e.dbs))}` : ''}</p>
+    </div></a></li>`;
+}
+
+// ---------- Fiche d'un objet ----------
+
+function viewItem(id) {
+  const e = S.getItem(id);
+  if (!e && S.isLabelId(id)) {
+    return setView(`<div class="page">${empty('🏷️', 'Étiquette libre',
+      "Cette étiquette n'est encore collée sur aucun objet de vos Emprunteurs Agréés. Si l'objet vient d'être créé sur un autre appareil, patientez quelques secondes le temps de la synchronisation.",
+      `<a class="btn primary" href="#/new/${encodeURIComponent(id)}">Créer un objet avec cette étiquette</a>`)}</div>`);
+  }
+  if (!e) {
+    return setView(`<div class="page">${empty('🔍', 'Objet introuvable',
+      "Cet objet n'est pas (ou pas encore) dans vos Emprunteurs Agréés. S'il vient d'être ajouté, patientez quelques secondes le temps de la synchronisation.",
+      '<a class="btn" href="#/">Retour à la liste</a>')}</div>`);
+  }
+  const d = e.doc;
+  const mine = isMine(d);
+  const loan = loanOf(e);
+  const me = S.state.me.name;
+  let status = '';
+  if (d.status === 'reserved' && loan) {
+    status = `<div class="panel">⏳ ${loan.transfer === 'sold' ? 'Vente' : 'Don'} proposé${loan.transfer === 'sold' ? 'e' : ''} à <strong>${esc(loan.borrowerName)}</strong>, en attente de sa validation.</div>`;
+  } else if (d.status === 'loaned' && loan && loan.status === 'pending') {
+    status = `<div class="panel">⏳ Prêt proposé à <strong>${esc(loan.borrowerName)}</strong>, en attente de sa validation.${
+      loan.dueAt ? `<br>Retour prévu le ${fmtDate(loan.dueAt)}` : ''}</div>`;
+  } else if (d.status === 'loaned' && loan) {
+    const late = isOverdue(loan.dueAt);
+    status = `<div class="panel ${late ? 'warn' : ''}">🔁 Prêté à <strong>${esc(loan.borrowerName)}</strong> depuis le ${fmtDate(loan.outAt)}${
+      loan.dueAt ? `<br>Retour prévu le <strong>${fmtDate(loan.dueAt)}</strong>${late ? ' — en retard' : ''}` : ''}${
+      loan.note ? `<br><span class="muted">${esc(loan.note)}</span>` : ''}</div>`;
+  } else if (d.status === 'gone') {
+    status = `<div class="panel">✅ ${d.goneKind === 'sold' ? 'Vendu' : 'Donné'}${d.goneTo ? ` à <strong>${esc(d.goneTo)}</strong>` : ''}${d.goneAt ? ` le ${fmtDate(d.goneAt)}` : ''}</div>`;
+  }
+
+  const reqs = S.allRequests().filter((r) => r.doc.itemId === id);
+  let body = '';
+  if (mine) {
+    const pending = reqs.filter((r) => r.doc.status === 'pending');
+    const history = S.allLoans().filter((l) => l.doc.itemId === id && !isGift(l)).sort((a, b) => b.doc.outAt.localeCompare(a.doc.outAt));
+    const actions = [];
+    if (d.status === 'available') {
+      if (d.kind === 'lend') actions.push(`<button class="btn primary" data-act="lend" data-id="${esc(id)}">🔁 Prêter à quelqu'un</button>`);
+      if (d.kind === 'sell' || d.kind === 'give') actions.push(`<a class="btn primary" href="#/give/${encodeURIComponent(id)}">${d.kind === 'sell' ? '🏷️ Vendre à quelqu\'un' : '🎁 Donner à quelqu\'un'}</a>`);
+    }
+    if (d.status === 'reserved') actions.push(`<button class="btn" data-act="loan-cancel" data-id="${esc(id)}">Annuler</button>`);
+    if (d.status === 'loaned') {
+      if (loan && loan.status === 'pending') actions.push(`<button class="btn" data-act="loan-cancel" data-id="${esc(id)}">Annuler ce prêt</button>`);
+      else if (!loan || loan.returnStatus !== 'pending') actions.push(`<button class="btn primary" data-act="return" data-id="${esc(id)}">✅ Objet rendu</button>`);
+    }
+    if (d.status === 'gone') actions.push(`<button class="btn" data-act="reopen" data-id="${esc(id)}">Remettre à disposition</button>`);
+    body += returnPanel(loan, me);
+    body += `<div class="actions">${actions.join('')}</div>`;
+    if (pending.length) {
+      body += `<h2>Demandes</h2>` + pending.map((r) => requestHtml(r, true)).join('');
+    }
+    if (history.length) {
+      body += `<h2>Historique des prêts</h2><ul class="plain">${history.map((l) => `<li>${esc(l.doc.borrowerName)} — ${fmtShort(l.doc.outAt)}${l.doc.status === 'declined' ? ' (refusé)' : l.doc.status === 'pending' ? ' (en attente de validation)' : l.doc.returnedAt ? ` → ${fmtShort(l.doc.returnedAt)}` : ' (en cours)'}</li>`).join('')}</ul>`;
+    }
+    body += `<h2>Étiquette QR</h2>
+      <div class="qrbox">${qrSvg(itemUrl(id))}</div>
+      <p class="muted center">Collez cette étiquette sur l'objet : en la scannant, vous (ou la personne à qui vous le confiez) ouvrez cette fiche pour enregistrer le prêt ou le retour.</p>
+      <div class="actions"><button class="btn" data-act="print" data-id="${esc(id)}">🖨️ Imprimer l'étiquette</button>
+      <a class="btn" href="#/edit/${encodeURIComponent(id)}">✏️ Modifier</a>
+      <button class="btn danger" data-act="delete" data-id="${esc(id)}">Supprimer</button></div>`;
+  } else {
+    const mineReqs = reqs.filter((r) => r.doc.fromUser === me);
+    if (loan && loan.borrowerId === me && loan.status === 'pending' && !loan.returnedAt) {
+      const giftTxt = loan.kind === 'gift' ? (loan.transfer === 'sold' ? 'vous vendre' : 'vous donner') : 'vous prêter';
+      body += `<div class="panel warn"><strong>${esc(d.ownerName)}</strong> déclare ${giftTxt} cet objet${loan.dueAt ? ` jusqu'au ${fmtDate(loan.dueAt)}` : ''}. Confirmez-vous l'avoir bien reçu ?
+        <div class="actions"><button class="btn primary" data-act="loan-accept" data-id="${esc(loan._id)}">✅ Oui, je l'ai reçu</button>
+        <button class="btn" data-act="loan-decline" data-id="${esc(loan._id)}">Non, refuser</button></div></div>`;
+    } else if (loan && loan.borrowerId === me && !loan.returnedAt) {
+      body += `<div class="panel">Cet objet vous est prêté par ${esc(d.ownerName)}${loan.dueAt ? ` jusqu'au ${fmtDate(loan.dueAt)}` : ''}.</div>`;
+      body += returnPanel(loan, me);
+      if (loan.status === 'active' && loan.returnStatus !== 'pending') {
+        body += `<div class="actions"><button class="btn primary" data-act="return" data-id="${esc(id)}">↩️ Je l'ai rendu</button></div>`;
+      }
+    }
+    if (mineReqs.length) body += `<h2>Mes demandes</h2>` + mineReqs.map((r) => requestHtml(r, false)).join('');
+    if (d.status === 'available') {
+      const dbOptions = e.dbs.length > 1
+        ? `<label>Via le groupe<select name="db">${e.dbs.map((db) => `<option value="${esc(db)}">${esc(S.circleName(db))}</option>`).join('')}</select></label>`
+        : `<input type="hidden" name="db" value="${esc(e.dbs[0])}">`;
+      body += `<h2>${d.kind === 'service' ? 'Demander ce service' : 'Je suis intéressé·e'}</h2>
+        <form data-form="request" data-id="${esc(id)}" class="stack">
+          ${dbOptions}
+          <label>Message pour ${esc(d.ownerName)}<textarea name="message" rows="3" maxlength="500" placeholder="Bonjour, serait-il possible de… ?"></textarea></label>
+          <button class="btn primary" type="submit">Envoyer la demande</button>
+        </form>
+        <p class="muted">Le paiement éventuel se fait de la main à la main. Les échanges se poursuivent ensuite entre vous.</p>`;
+    }
+  }
+
+  setView(`<div class="page item">
+    <a class="back" href="#/">← Retour</a>
+    ${photoBox(e, 'hero')}
+    <div class="badges">${kindBadge(d.kind)}${statusBadge(d)}</div>
+    <h1>${esc(d.title)}</h1>
+    <p class="muted">${esc(d.ownerName)} · ${esc(circleNames(e.dbs))}</p>
+    <dl class="facts">
+      ${d.author ? `<div><dt>Auteur</dt><dd>${esc(d.author)}</dd></div>` : ''}
+      ${d.category ? `<div><dt>Catégorie</dt><dd>${esc(d.category)}</dd></div>` : ''}
+      ${d.isbn ? `<div><dt>ISBN</dt><dd>${esc(d.isbn)} · <a href="#/isbn/${esc(d.isbn)}">autres exemplaires</a></dd></div>` : ''}
+      ${d.condition ? `<div><dt>État</dt><dd>${esc(d.condition)}</dd></div>` : ''}
+      ${d.kind === 'sell' && d.price !== null && d.price !== undefined && d.price !== '' ? `<div><dt>Prix</dt><dd>${fmtPrice(d.price)}</dd></div>` : ''}
+    </dl>
+    ${d.description ? `<p class="desc">${esc(d.description).replace(/\n/g, '<br>')}</p>` : ''}
+    ${status}
+    ${body}
+  </div>`);
+}
+
+function requestHtml(r, forOwner) {
+  const d = r.doc;
+  const label = { pending: 'En attente', accepted: 'Acceptée', declined: 'Refusée' }[d.status] || d.status;
+  let actions = '';
+  if (forOwner && d.status === 'pending') {
+    actions = `<form data-form="answer" data-id="${esc(r.id)}" class="stack">
+      <input name="reply" maxlength="300" placeholder="Réponse (facultatif) : quand et où se retrouver ?" aria-label="Réponse">
+      <div class="actions"><button class="btn primary" name="status" value="accepted">Accepter</button>
+      <button class="btn" name="status" value="declined">Refuser</button></div></form>`;
+  } else if (!forOwner && d.status === 'pending') {
+    actions = `<button class="btn small" data-act="req-delete" data-id="${esc(r.id)}">Annuler ma demande</button>`;
+  }
+  return `<div class="panel req ${d.status}">
+    <p><strong>${esc(forOwner ? d.fromName : 'Ma demande')}</strong> · <span class="badge">${label}</span> <span class="muted">${fmtShort(d.createdAt)}</span></p>
+    ${d.message ? `<p>${esc(d.message)}</p>` : ''}
+    ${d.reply ? `<p class="reply">↳ ${esc(d.reply)}</p>` : ''}
+    ${actions}</div>`;
+}
+
+// ---------- Formulaire d'objet ----------
+
+function viewForm(id, arg) {
+  formPhoto = { blob: null, remove: false };
+  const labelArg = S.isLabelId(arg) ? arg : '';
+  const isbnArg = labelArg ? '' : arg;
+  if (labelArg && S.getItem(labelArg)) return go(itemHref(labelArg));
+  let e = null;
+  if (id) {
+    e = S.getItem(id);
+    if (!e || !isMine(e.doc)) return go('#/');
+  }
+  if (!S.state.circles.length) return go('#/circles');
+  const d = e ? e.doc : { kind: 'lend' };
+  let selected;
+  if (e) selected = e.dbs;
+  else {
+    try {
+      selected = JSON.parse(localStorage.getItem('partage.lastCircles') || '[]').filter((x) => S.state.circles.some((c) => c.db === x));
+    } catch {
+      selected = [];
+    }
+    if (!selected.length) selected = S.state.circles.map((c) => c.db);
+  }
+  const kinds = Object.entries(KINDS).map(([k, v]) =>
+    `<label class="seg-item"><input type="radio" name="kind" value="${k}" ${d.kind === k ? 'checked' : ''}><span>${kindEmoji(k)} ${esc(v.verb)}</span></label>`).join('');
+  const circleBoxes = S.state.circles.length > 1
+    ? `<fieldset><legend>Visible dans</legend>${S.state.circles.map((c) =>
+        `<label class="check"><input type="checkbox" name="circles" value="${esc(c.db)}" ${selected.includes(c.db) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</fieldset>`
+    : `<input type="hidden" name="circles" value="${esc(S.state.circles[0].db)}">`;
+  setView(`<div class="page">
+    <a class="back" href="${e ? itemHref(id) : '#/'}">← Annuler</a>
+    <h1>${e ? "Modifier l'objet" : 'Ajouter'}</h1>
+    <form data-form="item" data-id="${esc(id || '')}" class="stack">
+      ${e ? '' : `<div class="panel labelbox">
+        <strong>🏷️ Étiquette QR</strong>
+        <p class="muted">Vous avez imprimé des étiquettes à l'avance ? Scannez-en une pour la coller sur cet objet. Sinon, une étiquette sera créée automatiquement (à imprimer ensuite depuis la fiche). <a href="#/labels">Imprimer un lot d'étiquettes vierges</a>.</p>
+        <div id="labelState" class="muted" aria-live="polite">${labelArg ? `✅ Étiquette n° <strong>${esc(labelCode(labelArg))}</strong> attachée` : 'Aucune étiquette scannée.'}</div>
+        <button type="button" class="btn" data-act="label-scan">📷 Scanner une étiquette</button>
+      </div>
+      <div class="panel bookbox">
+        <strong>📚 C'est un livre ?</strong>
+        <p class="muted">Scannez son code-barres ou saisissez l'ISBN : titre, auteur et couverture se remplissent seuls.</p>
+        <div class="isbnrow">
+          <input id="isbnInput" inputmode="numeric" autocomplete="off" placeholder="ISBN (10 ou 13 chiffres)" aria-label="ISBN" value="${esc(isbnArg || '')}">
+          <button type="button" class="btn" data-act="isbn-lookup">Chercher</button>
+          <button type="button" class="btn" data-act="isbn-scan" aria-label="Scanner le code-barres">📷</button>
+        </div>
+        <div id="isbnMsg" class="muted" aria-live="polite"></div>
+      </div>`}
+      <input type="hidden" name="isbn" value="${esc(d.isbn || '')}">
+      <input type="hidden" name="label" value="${esc(labelArg)}">
+      <div class="seg" role="radiogroup" aria-label="Type">${kinds}</div>
+      <label>Titre<input name="title" maxlength="80" required value="${esc(d.title || '')}" placeholder="Perceuse, roman policier, cours de maths…"></label>
+      <label id="authorRow">Auteur(s)<input name="author" maxlength="120" value="${esc(d.author || '')}"></label>
+      <label>Catégorie<select name="category"><option value="">— Choisir —</option>${CATEGORIES.map((c) => `<option ${d.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label id="priceRow">Prix (€)<input name="price" type="number" min="0" step="0.5" inputmode="decimal" value="${esc(d.price ?? '')}"></label>
+      <label>État<select name="condition">${['', 'Neuf', 'Très bon état', 'Bon état', 'À réparer'].map((c) => `<option ${d.condition === c ? 'selected' : ''} value="${esc(c)}">${c || '—'}</option>`).join('')}</select></label>
+      <label>Description<textarea name="description" rows="4" maxlength="1000" placeholder="Marque, taille, conditions de prêt…">${esc(d.description || '')}</textarea></label>
+      ${circleBoxes}
+      <div class="photo-field">
+        <span>Photo</span>
+        <div id="photoPreview" class="thumb big ${e && d.hasPhoto ? '' : 'nophoto'}" ${e && d.hasPhoto ? `data-photo="${esc(e.dbs[0])}|${esc(id)}|${esc(d.updatedAt || '')}"` : ''}>${e && d.hasPhoto ? '' : '📷'}</div>
+        <input id="photoInput" type="file" accept="image/*">
+        ${e && d.hasPhoto ? '<button type="button" class="btn small" data-act="photo-remove">Retirer la photo</button>' : ''}
+      </div>
+      <button class="btn primary" type="submit">Enregistrer</button>
+    </form></div>`);
+  syncPriceRow();
+  syncAuthorRow();
+  if (isbnArg) applyIsbn(isbnArg);
+}
+
+function syncAuthorRow() {
+  const f = document.querySelector('form[data-form="item"]');
+  const row = document.getElementById('authorRow');
+  if (!f || !row) return;
+  row.hidden = !(f.elements['category'].value === 'Livres' || f.elements['author'].value || f.elements['isbn'].value);
+}
+
+function syncPriceRow() {
+  const f = document.querySelector('form[data-form="item"]');
+  if (!f) return;
+  const kind = f.elements.kind.value;
+  document.getElementById('priceRow').hidden = kind !== 'sell';
+}
+
+// ---------- Prêts et demandes ----------
+
+function viewLoans() {
+  const me = S.state.me.name;
+  const loans = S.allLoans();
+  const open = (l) => !l.doc.returnedAt && l.doc.status !== 'declined';
+  const toValidate = loans.filter((l) => l.doc.borrowerId === me && l.doc.status === 'pending' && open(l));
+  const retToConfirm = loans.filter((l) => open(l) && l.doc.returnStatus === 'pending' && l.doc.returnBy !== me && (l.doc.lenderId === me || l.doc.borrowerId === me));
+  const giftsOut = loans.filter((l) => isGift(l) && l.doc.lenderId === me && l.doc.status === 'pending' && open(l));
+  const out = loans.filter((l) => l.doc.lenderId === me && !isGift(l) && open(l)).sort((a, b) => (a.doc.dueAt || '9').localeCompare(b.doc.dueAt || '9'));
+  const inn = loans.filter((l) => l.doc.borrowerId === me && !isGift(l) && l.doc.status !== 'pending' && open(l));
+  const hist = loans.filter((l) => (l.doc.returnedAt || l.doc.status === 'declined') && (l.doc.lenderId === me || l.doc.borrowerId === me))
+    .sort((a, b) => (b.doc.returnedAt || b.doc.updatedAt || '').localeCompare(a.doc.returnedAt || a.doc.updatedAt || '')).slice(0, 30);
+  const reqs = S.allRequests();
+  const received = reqs.filter((r) => r.doc.toUser === me && r.doc.status === 'pending');
+  const sent = reqs.filter((r) => r.doc.fromUser === me).sort((a, b) => b.doc.createdAt.localeCompare(a.doc.createdAt));
+
+  const loanRow = (l, mode) => {
+    const late = !l.doc.returnedAt && l.doc.status !== 'pending' && isOverdue(l.doc.dueAt);
+    const who = mode === 'out' ? `à ${esc(l.doc.borrowerName)}` : `de ${esc(l.doc.lenderName)}`;
+    const gift = isGift(l) ? (l.doc.transfer === 'sold' ? ' · vente' : ' · don') : '';
+    const state = gift + (l.doc.status === 'pending' ? ' · <b>⏳ en attente de validation</b>'
+      : l.doc.status === 'declined' ? ' · <b>refusé</b>'
+        : l.doc.returnStatus === 'pending' && !l.doc.returnedAt ? ' · <b>⏳ retour à confirmer</b>'
+          : l.doc.returnedAt ? (isGift(l) ? ` · accepté le ${fmtShort(l.doc.respondedAt || l.doc.returnedAt)}` : ` · rendu le ${fmtShort(l.doc.returnedAt)}`) : '');
+    const canReturn = l.doc.status === 'active' && !l.doc.returnedAt && l.doc.returnStatus !== 'pending' && !isGift(l);
+    let btn = '';
+    if (l.doc.status === 'pending' && mode === 'out') btn = `<button class="btn small" data-act="loan-cancel" data-id="${esc(l.doc.itemId)}">Annuler</button>`;
+    else if (canReturn) btn = `<button class="btn small" data-act="return" data-id="${esc(l.doc.itemId)}">${mode === 'out' ? 'Rendu' : 'Je l\'ai rendu'}</button>`;
+    return `<li class="row ${late ? 'late' : ''}">
+      <a href="${itemHref(l.doc.itemId)}"><strong>${esc(l.doc.itemTitle)}</strong><br>
+      <span class="muted">${who} · depuis le ${fmtShort(l.doc.outAt)}${l.doc.dueAt ? ` · retour ${fmtShort(l.doc.dueAt)}` : ''}${late ? ' · <b>en retard</b>' : ''}${state}</span></a>
+      ${btn}
+    </li>`;
+  };
+  const validateRow = (l) => `<li class="row">
+      <a href="${itemHref(l.doc.itemId)}"><strong>${esc(l.doc.itemTitle)}</strong><br>
+      <span class="muted">${esc(l.doc.lenderName)} dit vous ${isGift(l) ? (l.doc.transfer === 'sold' ? 'le vendre' : 'le donner') : 'le prêter'}${l.doc.dueAt ? ` jusqu'au ${fmtShort(l.doc.dueAt)}` : ''}</span></a>
+      <span class="rowbtns"><button class="btn small primary" data-act="loan-accept" data-id="${esc(l.id)}">${isGift(l) ? 'Reçu' : 'Je valide'}</button>
+      <button class="btn small" data-act="loan-decline" data-id="${esc(l.id)}">Refuser</button></span>
+    </li>`;
+  const returnRow = (l) => `<li class="row">
+      <a href="${itemHref(l.doc.itemId)}"><strong>${esc(l.doc.itemTitle)}</strong><br>
+      <span class="muted">${esc(l.doc.lenderId === me ? l.doc.borrowerName : l.doc.lenderName)} indique ${l.doc.lenderId === me ? 'vous l\'avoir rendu' : 'l\'avoir récupéré'}</span></a>
+      <span class="rowbtns"><button class="btn small primary" data-act="return-confirm" data-id="${esc(l.id)}">Confirmer</button>
+      <button class="btn small" data-act="return-reject" data-id="${esc(l.id)}">Pas encore</button></span>
+    </li>`;
+  setView(`<div class="page">
+    <h1>Heureux Prêts et demandes</h1>
+    <div class="actions"><a class="btn primary" href="#/give">➕ Prêter ou donner un objet</a></div>
+    ${toValidate.length ? `<h2>À valider (${toValidate.length})</h2><p class="muted">Un Réutile indique vous avoir prêté ou donné ces objets. Validez si c'est exact.</p><ul class="rows">${toValidate.map(validateRow).join('')}</ul>` : ''}
+    ${retToConfirm.length ? `<h2>Retours à confirmer (${retToConfirm.length})</h2><ul class="rows">${retToConfirm.map(returnRow).join('')}</ul>` : ''}
+    ${giftsOut.length ? `<h2>Dons et ventes en attente (${giftsOut.length})</h2><ul class="rows">${giftsOut.map((l) => loanRow(l, 'out')).join('')}</ul>` : ''}
+    ${received.length ? `<h2>Demandes reçues (${received.length})</h2>${received.map((r) => `<div class="reqwrap">${requestHtml(r, true)}<p><a href="${itemHref(r.doc.itemId)}">Voir « ${esc(r.doc.itemTitle)} »</a></p></div>`).join('')}` : ''}
+    <h2>Je prête (${out.length})</h2>
+    ${out.length ? `<ul class="rows">${out.map((l) => loanRow(l, 'out')).join('')}</ul>` : '<p class="muted">Rien en cours.</p>'}
+    <h2>J'emprunte (${inn.length})</h2>
+    ${inn.length ? `<ul class="rows">${inn.map((l) => loanRow(l, 'in')).join('')}</ul>` : '<p class="muted">Aucun objet emprunté.</p>'}
+    ${sent.length ? `<h2>Mes demandes</h2><ul class="rows">${sent.map((r) => `<li class="row"><a href="${itemHref(r.doc.itemId)}"><strong>${esc(r.doc.itemTitle)}</strong><br><span class="muted">${{ pending: 'En attente', accepted: 'Acceptée', declined: 'Refusée' }[r.doc.status]}${r.doc.reply ? ` · « ${esc(r.doc.reply)} »` : ''}</span></a>
+      ${r.doc.status !== 'pending' ? `<button class="btn small" data-act="req-delete" data-id="${esc(r.id)}">Effacer</button>` : ''}</li>`).join('')}</ul>` : ''}
+    ${hist.length ? `<h2>Historique</h2><ul class="rows">${hist.map((l) => loanRow(l, l.doc.lenderId === me ? 'out' : 'in').replace(/<button.*?<\/button>/, '')).join('')}</ul>` : ''}
+  </div>`);
+}
+
+// ---------- Prêter ou donner sans scanner ----------
+
+function viewGive(presetItem) {
+  const me = S.state.me.name;
+  if (!S.state.circles.length) return go('#/circles');
+  const preset = presetItem ? S.getItem(presetItem) : null;
+  const circleOpts = S.state.circles.map((c) => `<option value="${esc(c.db)}">${esc(c.name)}</option>`).join('');
+  setView(`<div class="page">
+    <a class="back" href="#/loans">← Retour</a>
+    <h1>Prêter ou donner</h1>
+    <p class="muted">Choisissez le groupe, la personne, puis l'objet. Pour un prêt à un Réutile, il confirmera lui-même l'avoir reçu.</p>
+    <form data-form="give" class="stack">
+      <label>1. Groupe<select name="circle">${circleOpts}</select></label>
+      <label>2. Personne<select name="who"></select></label>
+      <label id="giveOther" hidden>Nom de la personne<input name="other" maxlength="60"></label>
+      <label>3. Objet<select name="objet" required></select></label>
+      <p id="giveNone" class="muted" hidden>Aucun objet disponible dans ce groupe. <a href="#/new">Ajouter un objet</a></p>
+      <label id="giveDue">Retour prévu le (facultatif)<input name="due" type="date"></label>
+      <label>Note (facultative)<input name="note" maxlength="200" placeholder="Avec ses accessoires, à rendre propre…"></label>
+      <button class="btn primary" type="submit" id="giveBtn">Enregistrer</button>
+    </form>
+  </div>`);
+  const f = view().querySelector('form[data-form="give"]');
+  if (preset && isMine(preset.doc)) f.elements['circle'].value = preset.dbs[0];
+  fillGive(f, preset ? preset.id : '');
+  if (S.state.circles.length === 1) f.elements['circle'].closest('label').hidden = true;
+}
+
+// Remplit personnes et objets selon le groupe choisi.
+function fillGive(f, presetId = '') {
+  const db = f.elements['circle'].value;
+  const keepWho = f.elements['who'].value;
+  const people = S.membersOf(db).filter((m) => m.name !== S.state.me.name);
+  f.elements['who'].innerHTML = people.map((p) => `<option value="${esc(p.name)}">${esc(p.displayName)}</option>`).join('')
+    + '<option value="">Autre personne (pas dans l\'appli)…</option>';
+  if (people.some((p) => p.name === keepWho)) f.elements['who'].value = keepWho;
+  const items = S.allItems()
+    .filter((e) => isMine(e.doc) && e.dbs.includes(db) && e.doc.status === 'available' && ['lend', 'give', 'sell'].includes(e.doc.kind))
+    .sort((a, b) => a.doc.title.localeCompare(b.doc.title, 'fr'));
+  const keepItem = presetId || f.elements['objet'].value;
+  f.elements['objet'].innerHTML = items.map((e) => `<option value="${esc(e.id)}" data-kind="${esc(e.doc.kind)}">${kindEmoji(e.doc.kind)} ${esc(e.doc.title)}</option>`).join('');
+  if (items.some((e) => e.id === keepItem)) f.elements['objet'].value = keepItem;
+  document.getElementById('giveNone').hidden = items.length > 0;
+  syncGive(f);
+}
+
+function syncGive(f) {
+  if (!f) return;
+  const opt = f.elements['objet'].selectedOptions[0];
+  const kind = opt ? opt.dataset.kind : '';
+  const member = f.elements['who'].value !== '';
+  document.getElementById('giveOther').hidden = member;
+  document.getElementById('giveDue').hidden = kind !== 'lend';
+  const btn = document.getElementById('giveBtn');
+  btn.disabled = !opt;
+  btn.textContent = kind === 'give' ? (member ? 'Proposer le don' : 'Enregistrer le don')
+    : kind === 'sell' ? (member ? 'Proposer la vente' : 'Enregistrer la vente') : member ? 'Proposer le prêt' : 'Enregistrer le prêt';
+}
+
+// ---------- Scanner ----------
+
+function viewScan() {
+  setView(`<div class="page">
+    <h1>Scanner</h1>
+    <div class="scanbox"><video id="cam" playsinline muted></video><div class="reticle"></div></div>
+    <p id="scanMsg" class="muted center">Démarrage de la caméra…</p>
+    <p class="muted center">Étiquette QR d'un objet : ouvre sa fiche (prêt, retour). Code-barres d'un livre : montre qui l'a dans vos Emprunteurs Agréés, ou vous laisse l'ajouter.</p>
+    <p class="center"><a href="#/labels">🖨️ Imprimer des étiquettes vierges</a> · <a href="#/give">Prêter / donner sans scanner</a></p>
+    <form data-form="isbn-go" class="isbnrow"><input name="isbn" inputmode="numeric" autocomplete="off" placeholder="Ou saisissez un ISBN" aria-label="ISBN"><button class="btn" type="submit">OK</button></form>
+  </div>`);
+  const msg = document.getElementById('scanMsg');
+  let cam = null;
+  let stopped = false;
+  cleanup = () => {
+    stopped = true;
+    if (cam) cam.stop();
+  };
+  startCamera({
+    video: document.getElementById('cam'),
+    mode: 'both',
+    onCode: async (text) => {
+      const i = text.indexOf('#/');
+      if (i >= 0 && /#\/(item|join)\//.test(text)) {
+        if (navigator.vibrate) navigator.vibrate(60);
+        go(text.slice(i));
+        return true;
+      }
+      const isbn = toIsbn13(text);
+      if (isbn) {
+        if (navigator.vibrate) navigator.vibrate(60);
+        go('#/isbn/' + isbn);
+        return true;
+      }
+      msg.textContent = "Ce code n'est ni une étiquette de l'appli ni un ISBN de livre.";
+      return false;
+    },
+  })
+    .then((c) => {
+      if (stopped) return c.stop();
+      cam = c;
+      msg.textContent = 'Placez le QR code ou le code-barres dans le cadre.';
+    })
+    .catch((e) => {
+      msg.textContent = e.message + " Utilisez l'appareil photo du téléphone pour les étiquettes, ou saisissez l'ISBN ci-dessous.";
+    });
+}
+
+// ---------- Livres : recherche par ISBN ----------
+
+function sameBookHtml(isbn) {
+  const items = S.allItems().filter((e) => e.doc.isbn === isbn && e.doc.status !== 'gone');
+  const mine = items.filter((e) => isMine(e.doc));
+  const others = items.filter((e) => !isMine(e.doc));
+  let html = '';
+  if (mine.length) html += `<p>⚠️ Vous avez déjà ce livre : <a href="${itemHref(mine[0].id)}">${esc(mine[0].doc.title)}</a>.</p>`;
+  if (others.length) {
+    html += `<p>📖 Déjà dans vos Emprunteurs Agréés : ${others.map((e) => `<a href="${itemHref(e.id)}">${esc(e.doc.title)}</a> (${esc(e.doc.ownerName)}, ${esc(circleNames(e.dbs))})`).join(', ')}.</p>`;
+  }
+  return html;
+}
+
+async function applyIsbn(raw) {
+  const f = document.querySelector('form[data-form="item"]');
+  const msg = document.getElementById('isbnMsg');
+  if (!f || !msg) return;
+  const isbn = toIsbn13(raw);
+  if (!isbn) {
+    msg.textContent = "Ce n'est pas un ISBN valide (10 chiffres, ou 13 chiffres commençant par 978 ou 979).";
+    return;
+  }
+  document.getElementById('isbnInput').value = isbn;
+  f.elements['isbn'].value = isbn;
+  f.elements['category'].value = 'Livres';
+  syncAuthorRow();
+  msg.innerHTML = `Recherche du livre… ${sameBookHtml(isbn)}`;
+  let info;
+  try {
+    info = await api('GET', '/isbn/' + isbn);
+  } catch (e) {
+    if (!document.body.contains(f)) return;
+    msg.innerHTML = `${esc(e.message)} Saisissez le titre et l'auteur à la main. ${sameBookHtml(isbn)}`;
+    return;
+  }
+  if (!document.body.contains(f)) return;
+  if (info.unavailable) {
+    msg.innerHTML = `Recherche indisponible pour le moment (pas d'accès aux bases de livres). Saisissez le titre et l'auteur à la main. ${sameBookHtml(isbn)}`;
+    return;
+  }
+  if (!info.found) {
+    msg.innerHTML = `Livre introuvable dans les bases en ligne : saisissez le titre et l'auteur (l'ISBN est conservé). ${sameBookHtml(isbn)}`;
+    return;
+  }
+  f.elements['title'].value = info.subtitle && info.title.length + info.subtitle.length < 90 ? `${info.title} : ${info.subtitle}` : info.title;
+  f.elements['author'].value = (info.authors || []).join(', ');
+  syncAuthorRow();
+  if (!f.elements['description'].value) {
+    f.elements['description'].value = [info.publisher, info.year, info.pages ? `${info.pages} p.` : ''].filter(Boolean).join(' · ');
+  }
+  msg.innerHTML = `✅ Trouvé : <strong>${esc(info.title)}</strong>${info.source ? ` <span class="muted">(${esc(info.source)})</span>` : ''}. ${sameBookHtml(isbn)}`;
+  if (!formPhoto.blob) {
+    try {
+      const res = await fetch(`/api/isbn/${isbn}/cover`, { credentials: 'include' });
+      if (res.ok && document.body.contains(f) && !formPhoto.blob) {
+        const blob = await resizeImage(await res.blob());
+        formPhoto = { blob, remove: false };
+        const p = document.getElementById('photoPreview');
+        p.className = 'thumb big';
+        p.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="Couverture">`;
+      }
+    } catch {
+      /* pas de couverture : sans importance */
+    }
+  }
+}
+
+async function viewIsbn(raw) {
+  const isbn = toIsbn13(raw);
+  if (!isbn) return go('#/');
+  setView(`<div class="page"><a class="back" href="#/scan">← Scanner</a><p class="muted">Recherche du livre…</p></div>`);
+  let info = null;
+  try {
+    info = await api('GET', '/isbn/' + isbn);
+  } catch {
+    /* hors ligne : on s'appuie sur les exemplaires déjà connus */
+  }
+  if (!location.hash.startsWith('#/isbn/')) return;
+  const items = S.allItems().filter((e) => e.doc.isbn === isbn && e.doc.status !== 'gone');
+  items.sort((a, b) => (b.doc.updatedAt || '').localeCompare(a.doc.updatedAt || ''));
+  const known = items[0] && items[0].doc;
+  const title = info && info.found ? info.title : known ? known.title : `Livre ${isbn}`;
+  const authors = info && info.found ? (info.authors || []).join(', ') : known ? known.author : '';
+  const detail = info && info.found ? [info.publisher, info.year].filter(Boolean).join(' · ') : '';
+  setView(`<div class="page">
+    <a class="back" href="#/scan">← Scanner</a>
+    <div class="bookhead">
+      ${info && info.found ? `<img class="bookcover" src="/api/isbn/${isbn}/cover" alt="" loading="lazy">` : ''}
+      <div><h1>${esc(title)}</h1>
+      ${authors ? `<p>${esc(authors)}</p>` : ''}
+      ${detail ? `<p class="muted">${esc(detail)}</p>` : ''}
+      <p class="muted">ISBN ${isbn}</p></div>
+    </div>
+    <h2>Dans vos Emprunteurs Agréés</h2>
+    ${items.length ? `<ul class="cards">${items.map(cardHtml).join('')}</ul>` : '<p class="muted">Personne ne l\'a encore dans vos Emprunteurs Agréés.</p>'}
+    <div class="actions"><a class="btn primary" href="#/new/${isbn}">➕ Ajouter mon exemplaire</a></div>
+  </div>`);
+}
+
+// ---------- Cercles ----------
+
+function viewCircles() {
+  const list = S.state.circles.map((c) => `<li><a class="row" href="#/circle/${esc(c.db)}"><span><strong>${esc(c.name)}</strong><br>
+    <span class="muted">${c.memberCount} Réutile${c.memberCount > 1 ? 's' : ''}${c.role === 'admin' ? ' · administrateur' : ''}</span></span><span aria-hidden="true">›</span></a></li>`).join('');
+  setView(`<div class="page">
+    <h1>Les Emprunteurs Agréés</h1>
+    ${list ? `<ul class="rows">${list}</ul>` : '<p class="muted">Vous n\'appartenez à aucun groupe pour l\'instant.</p>'}
+    <h2>Créer un groupe</h2>
+    <form data-form="circle-new" class="stack">
+      <label>Nom<input name="name" maxlength="60" required placeholder="Famille, Rue des Lilas, Quartier…"></label>
+      <label>Description (facultative)<input name="description" maxlength="300"></label>
+      <button class="btn primary" type="submit">Créer le groupe</button>
+    </form>
+    <h2>Rejoindre un groupe</h2>
+    <form data-form="join" class="stack">
+      <label>Le code d'invitation<input name="code" autocapitalize="characters" autocomplete="off" required placeholder="ABEILLE-7K2P"></label>
+      <button class="btn" type="submit">Rejoindre</button>
+    </form>
+  </div>`);
+}
+
+function viewCircle(db) {
+  const c = S.state.circles.find((x) => x.db === db);
+  if (!c) return go('#/circles');
+  const admin = c.role === 'admin';
+  const me = S.state.me.name;
+  const members = S.membersOf(db).slice().sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
+  const byName = Object.fromEntries(members.map((m) => [m.name, m.displayName]));
+  const rows = members.map((m) => `<li class="row"><span><strong>${esc(m.displayName)}</strong>${m.name === me ? ' (vous)' : ''}<br>
+    <span class="muted">${m.role === 'admin' ? 'Administrateur' : 'Réutile'}${m.invitedBy && byName[m.invitedBy] ? ` · invité·e par ${esc(byName[m.invitedBy])}` : ''}</span></span>
+    ${admin && m.name !== me ? `<span class="rowbtns"><button class="btn small" data-act="role" data-db="${esc(db)}" data-user="${esc(m.name)}" data-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? 'Retirer admin' : 'Nommer admin'}</button>
+    <button class="btn small danger" data-act="kick" data-db="${esc(db)}" data-user="${esc(m.name)}" data-label="${esc(m.displayName)}">Retirer</button></span>` : ''}</li>`).join('');
+  setView(`<div class="page">
+    <a class="back" href="#/circles">← Emprunteurs Agréés</a>
+    <h1>${esc(c.name)}</h1>
+    ${c.description ? `<p class="muted">${esc(c.description)}</p>` : ''}
+    ${c.canInvite ? `<button class="btn primary" data-act="invite" data-db="${esc(db)}">➕ Inviter quelqu'un</button>` : '<p class="muted">Seuls les administrateurs peuvent inviter dans ce groupe.</p>'}
+    <h2>Réutiles (${members.length})</h2>
+    <ul class="rows">${rows}</ul>
+    ${admin ? `<h2>Réglages</h2>
+      <form data-form="circle-edit" data-db="${esc(db)}" class="stack">
+        <label>Nom<input name="name" maxlength="60" required value="${esc(c.name)}"></label>
+        <label>Description<input name="description" maxlength="300" value="${esc(c.description)}"></label>
+        <label class="check"><input type="checkbox" name="membersCanInvite" ${c.settings && c.settings.membersCanInvite ? 'checked' : ''}> Tous les Réutiles peuvent inviter (parrainage)</label>
+        <button class="btn" type="submit">Enregistrer</button>
+      </form>` : ''}
+    <h2>Zone sensible</h2>
+    <div class="actions">
+      <button class="btn danger" data-act="leave" data-db="${esc(db)}" data-name="${esc(c.name)}">Quitter ce groupe</button>
+      ${admin ? `<button class="btn danger" data-act="delete-circle" data-db="${esc(db)}" data-name="${esc(c.name)}">Supprimer le groupe</button>` : ''}
+    </div>
+    <p class="muted">Les Réutiles voient les objets publiés dans ce groupe. Un Réutile retiré perd l'accès, mais ce qu'il avait déjà synchronisé sur son appareil peut y rester.</p>
+  </div>`);
+}
+
+// ---------- Mon compte ----------
+
+function viewMe() {
+  const me = S.state.me;
+  setView(`<div class="page">
+    <h1>Mon compte</h1>
+    <div class="panel"><strong>${esc(me.displayName)}</strong><br><span class="muted">Identifiant : ${esc(me.name)}</span></div>
+    <h2>Changer de mot de passe</h2>
+    <form data-form="password" class="stack">
+      <label>Mot de passe actuel<input name="oldPassword" type="password" autocomplete="current-password" required></label>
+      <label>Nouveau mot de passe<input name="newPassword" type="password" minlength="8" autocomplete="new-password" required></label>
+      <button class="btn" type="submit">Modifier</button>
+    </form>
+    <h2>Installer l'appli</h2>
+    <p class="muted">Android / PC (Chrome, Edge) : menu du navigateur → « Installer l'application ». iPhone (Safari) : bouton Partager → « Sur l'écran d'accueil ».</p>
+    <h2>Session</h2>
+    <button class="btn danger" data-act="logout">Se déconnecter</button>
+    <p class="muted">La déconnexion efface aussi les données stockées sur cet appareil.</p>
+  </div>`);
+}
+
+// ---------- Lots d'étiquettes vierges ----------
+
+function viewLabels() {
+  setView(`<div class="page">
+    <a class="back" href="#/new">← Retour</a>
+    <h1>Étiquettes à l'avance</h1>
+    <p>Imprimez une planche d'étiquettes QR vierges et collez-les sur vos objets avant de les enregistrer.
+    Ensuite, en ajoutant chaque objet, vous <strong>scannez son étiquette</strong> (bouton « Scanner une étiquette ») pour la lui attribuer.</p>
+    <p class="muted">Chaque étiquette porte un numéro à 5 caractères. Une étiquette non utilisée peut être scannée par n'importe qui : elle propose simplement de créer un objet.</p>
+    <form data-form="labels" class="stack">
+      <label>Nombre d'étiquettes<select name="n">${[12, 24, 48, 96].map((n) => `<option ${n === 24 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label>Taille<select name="size"><option value="normal">Normale (3 par ligne)</option><option value="small">Petite (5 par ligne)</option></select></label>
+      <button class="btn primary" type="submit">🖨️ Imprimer la planche</button>
+    </form>
+  </div>`);
+}
+
+function printBlankLabels(n, size) {
+  const ids = Array.from({ length: n }, () => S.newLabelId());
+  const area = ensurePrintArea();
+  area.className = size === 'small' ? 'sheet small' : 'sheet';
+  area.innerHTML = ids.map((id) => `<div class="label">${qrSvg(itemUrl(id))}<div class="muted">Partajoie · n° <strong>${esc(labelCode(id))}</strong></div></div>`).join('');
+  startPrint();
+}
+
+// ---------- Impression d'étiquettes ----------
+
+function ensurePrintArea() {
+  let area = document.getElementById('print-area');
+  if (!area) {
+    area = document.createElement('div');
+    area.id = 'print-area';
+    document.body.appendChild(area);
+  }
+  area.className = '';
+  return area;
+}
+
+function startPrint() {
+  if (document.body.classList.contains('printing')) return; // une seule boîte d'impression à la fois
+  document.body.classList.add('printing');
+  const done = () => {
+    document.body.classList.remove('printing');
+    window.removeEventListener('afterprint', done);
+    document.removeEventListener('pointerdown', done, true);
+  };
+  window.addEventListener('afterprint', done);
+  // Certains mobiles ne signalent pas la fin de l'impression : le prochain toucher rétablit l'écran.
+  setTimeout(() => document.addEventListener('pointerdown', done, true), 1500);
+  setTimeout(() => window.print(), 100);
+}
+
+function printLabels(entries) {
+  const area = ensurePrintArea();
+  area.innerHTML = entries.map((e) => `<div class="label">${qrSvg(itemUrl(e.id))}<div><strong>${esc(e.doc.title)}</strong><br>${esc(e.doc.ownerName)} · n° ${esc(labelCode(e.id))}</div></div>`).join('');
+  startPrint();
+}
+
+// ---------- Actions (clics) ----------
+
+async function guarded(fn) {
+  try {
+    await fn();
+  } catch (e) {
+    toast(e.message || 'Erreur', 'err');
+  }
+}
+
+const actions = {
+  kind(el) {
+    ui.kind = el.dataset.kind;
+    viewHome();
+  },
+  'isbn-lookup'() {
+    applyIsbn(document.getElementById('isbnInput').value);
+  },
+  async 'isbn-scan'() {
+    const dlg = dialog(`<div class="stack">
+      <h2>Scanner le code-barres</h2>
+      <div class="scanbox short"><video id="cam2" playsinline muted></video><div class="reticle wide"></div></div>
+      <p id="scanMsg2" class="muted center">Démarrage de la caméra…</p>
+      <p class="muted center">Code-barres au dos du livre (il commence par 978 ou 979).</p>
+      <button class="btn" data-act="close">Annuler</button></div>`);
+    const msg = dlg.querySelector('#scanMsg2');
+    let cam = null;
+    let closed = false;
+    dlg.addEventListener('close', () => {
+      closed = true;
+      if (cam) cam.stop();
+    });
+    try {
+      cam = await startCamera({
+        video: dlg.querySelector('video'),
+        mode: 'barcode',
+        onCode: async (text) => {
+          const isbn = toIsbn13(text);
+          if (!isbn) {
+            msg.textContent = "Ce code-barres n'est pas un ISBN de livre.";
+            return false;
+          }
+          if (navigator.vibrate) navigator.vibrate(60);
+          closeDialog();
+          applyIsbn(isbn);
+          return true;
+        },
+      });
+      if (closed) cam.stop();
+      else msg.textContent = 'Placez le code-barres dans le cadre.';
+    } catch (e) {
+      msg.textContent = `${e.message} Saisissez l'ISBN à la main.`;
+    }
+  },
+  'photo-remove'() {
+    formPhoto.remove = true;
+    formPhoto.blob = null;
+    const p = document.getElementById('photoPreview');
+    p.className = 'thumb big nophoto';
+    p.innerHTML = '📷';
+    document.querySelector('[data-act="photo-remove"]').remove();
+  },
+  lend(el) {
+    const e = S.getItem(el.dataset.id);
+    const people = S.peopleIn(e.dbs);
+    const dlg = dialog(`<form class="stack" data-form="lend" data-id="${esc(e.id)}">
+      <h2>Prêter « ${esc(e.doc.title)} »</h2>
+      <label>À qui ?<select name="who">${people.map((p) => `<option value="${esc(p.name)}">${esc(p.displayName)}</option>`).join('')}<option value="">Autre personne…</option></select></label>
+      <label id="otherRow" ${people.length ? 'hidden' : ''}>Nom de la personne<input name="other" maxlength="60"></label>
+      <label>Retour prévu le (facultatif)<input name="due" type="date"></label>
+      <label>Note (facultative)<input name="note" maxlength="200" placeholder="Avec ses accessoires, à rendre propre…"></label>
+      <div class="actions"><button class="btn primary" type="submit">Enregistrer le prêt</button><button class="btn" type="button" data-act="close">Annuler</button></div>
+    </form>`);
+    const sel = dlg.querySelector('select[name=who]');
+    const other = dlg.querySelector('#otherRow');
+    const upd = () => { other.hidden = sel.value !== ''; };
+    sel.addEventListener('change', upd);
+    upd();
+  },
+  async 'label-scan'() {
+    const dlg = dialog(`<div class="stack">
+      <h2>Scanner l'étiquette</h2>
+      <div class="scanbox short"><video id="cam3" playsinline muted></video><div class="reticle"></div></div>
+      <p id="scanMsg3" class="muted center">Démarrage de la caméra…</p>
+      <button class="btn" data-act="close">Annuler</button></div>`);
+    const msg = dlg.querySelector('#scanMsg3');
+    let cam = null;
+    let closed = false;
+    dlg.addEventListener('close', () => {
+      closed = true;
+      if (cam) cam.stop();
+    });
+    try {
+      cam = await startCamera({
+        video: dlg.querySelector('video'),
+        mode: 'qr',
+        onCode: async (text) => {
+          const m = /#\/item\/([^\s?#]+)/.exec(text);
+          const id = m ? decodeURIComponent(m[1]) : '';
+          if (!S.isLabelId(id)) {
+            msg.textContent = "Ce QR code n'est pas une étiquette de l'appli.";
+            return false;
+          }
+          const used = S.getItem(id);
+          if (used) {
+            msg.textContent = `Cette étiquette est déjà collée sur « ${used.doc.title} ». Prenez-en une autre.`;
+            return false;
+          }
+          if (navigator.vibrate) navigator.vibrate(60);
+          const f = document.querySelector('form[data-form="item"]');
+          if (f) {
+            f.elements['label'].value = id;
+            document.getElementById('labelState').innerHTML = `✅ Étiquette n° <strong>${esc(labelCode(id))}</strong> attachée`;
+          }
+          closeDialog();
+          return true;
+        },
+      });
+      if (closed) cam.stop();
+      else msg.textContent = "Placez l'étiquette dans le cadre.";
+    } catch (e) {
+      msg.textContent = e.message;
+    }
+  },
+  'loan-accept': (el) => guarded(async () => {
+    await S.answerLoan(el.dataset.id, true);
+    toast('Prêt validé.');
+    route();
+  }),
+  'loan-decline': (el) => guarded(async () => {
+    if (!confirm('Refuser ce prêt ? Le prêteur en sera informé.')) return;
+    await S.answerLoan(el.dataset.id, false);
+    toast('Prêt refusé.');
+    route();
+  }),
+  'loan-cancel': (el) => guarded(async () => {
+    if (!confirm('Annuler ce prêt en attente ?')) return;
+    await S.returnItem(el.dataset.id);
+    route();
+  }),
+  close: closeDialog,
+  return: (el) => guarded(async () => {
+    const id = el.dataset.id;
+    const it = S.getItem(id);
+    const l = it && it.doc.currentLoanId ? S.allLoans().find((x) => x.id === it.doc.currentLoanId) : null;
+    const direct = !l || !l.doc.borrowerId || l.doc.status !== 'active';
+    const other = l ? (l.doc.lenderId === S.state.me.name ? l.doc.borrowerName : l.doc.lenderName) : '';
+    const msg = direct ? 'Confirmer que cet objet a été rendu ?' : `Déclarer cet objet rendu ? ${other} devra le confirmer.`;
+    if (!confirm(msg)) return;
+    await S.requestReturn(id);
+    toast(direct ? 'Objet rendu.' : `Retour déclaré : ${other} doit confirmer.`);
+    route();
+  }),
+  'return-confirm': (el) => guarded(async () => {
+    await S.answerReturn(el.dataset.id, true);
+    toast('Retour confirmé.');
+    route();
+  }),
+  'return-reject': (el) => guarded(async () => {
+    await S.answerReturn(el.dataset.id, false);
+    route();
+  }),
+  gone: (el) => {
+    const e = S.getItem(el.dataset.id);
+    const sold = e.doc.kind === 'sell';
+    dialog(`<form class="stack" data-form="gone" data-id="${esc(e.id)}">
+      <h2>${sold ? 'Vendu' : 'Donné'} : « ${esc(e.doc.title)} »</h2>
+      <label>${sold ? 'Acheteur' : 'Bénéficiaire'} (facultatif)<input name="to" maxlength="60"></label>
+      <div class="actions"><button class="btn primary" type="submit">Enregistrer</button><button class="btn" type="button" data-act="close">Annuler</button></div>
+    </form>`);
+  },
+  reopen: (el) => guarded(async () => {
+    await S.reopenItem(el.dataset.id);
+    route();
+  }),
+  delete: (el) => guarded(async () => {
+    if (!confirm('Supprimer définitivement cet objet de tous vos Emprunteurs Agréés ?')) return;
+    await S.deleteItem(el.dataset.id);
+    toast('Objet supprimé.');
+    go('#/');
+  }),
+  print: (el) => printLabels([S.getItem(el.dataset.id)]),
+  'print-all': () => {
+    const mine = S.allItems().filter((e) => isMine(e.doc) && e.doc.status !== 'gone');
+    if (!mine.length) return toast('Aucun objet à imprimer.');
+    printLabels(mine);
+  },
+  'req-delete': (el) => guarded(async () => {
+    await S.removeRequest(el.dataset.id);
+    route();
+  }),
+  join: (el) => guarded(async () => {
+    const r = await api('POST', '/join', { code: el.dataset.code });
+    await S.refreshCircles();
+    toast(`Bienvenue dans « ${r.circle.name} ».`);
+    go('#/circle/' + r.circle.db);
+  }),
+  invite: (el) => {
+    const db = el.dataset.db;
+    dialog(`<form class="stack" data-form="invite" data-db="${esc(db)}">
+      <h2>Inviter quelqu'un</h2>
+      <label>Nombre de personnes pouvant utiliser le code d'invitation<select name="maxUses"><option value="1">1 personne</option><option value="3">3 personnes</option><option value="10">10 personnes</option><option value="20">20 personnes</option><option value="50">50 personnes</option></select></label>
+      <label>Validité<select name="days"><option value="7">7 jours</option><option value="14" selected>14 jours</option><option value="30">30 jours</option></select></label>
+      <div class="actions"><button class="btn primary" type="submit">Créer l'invitation</button><button class="btn" type="button" data-act="close">Annuler</button></div>
+    </form>`);
+  },
+  copy: async (el) => {
+    try {
+      await navigator.clipboard.writeText(el.dataset.text);
+      toast('Copié.');
+    } catch {
+      toast('Copie impossible : sélectionnez le texte à la main.', 'err');
+    }
+  },
+  share: async (el) => {
+    try {
+      await navigator.share({ text: el.dataset.text });
+    } catch {
+      /* annulé */
+    }
+  },
+  role: (el) => guarded(async () => {
+    await api('POST', `/circles/${el.dataset.db}/members/${el.dataset.user}/role`, { role: el.dataset.role });
+    await S.refreshCircles();
+    route();
+  }),
+  kick: (el) => guarded(async () => {
+    if (!confirm(`Retirer ${el.dataset.label} de ce groupe ?`)) return;
+    await api('DELETE', `/circles/${el.dataset.db}/members/${el.dataset.user}`);
+    await S.refreshCircles();
+    route();
+  }),
+  leave: (el) => guarded(async () => {
+    if (!confirm(`Quitter le groupe « ${el.dataset.name} » ? Vous n'y aurez plus accès.`)) return;
+    await api('DELETE', `/circles/${el.dataset.db}/members/${S.state.me.name}`);
+    await S.refreshCircles();
+    go('#/circles');
+  }),
+  'delete-circle': (el) => guarded(async () => {
+    const typed = prompt(`Cette action supprime le groupe et tous ses objets pour tous ses Réutiles.\nPour confirmer, saisissez le nom du groupe : ${el.dataset.name}`);
+    if (typed === null) return;
+    await api('DELETE', `/circles/${el.dataset.db}`, { confirmName: typed });
+    await S.refreshCircles();
+    toast('Groupe supprimé.');
+    go('#/circles');
+  }),
+  logout: () => guarded(async () => {
+    if (!confirm('Se déconnecter et effacer les données de cet appareil ?')) return;
+    await S.logout();
+    go('#/login');
+  }),
+};
+
+// ---------- Formulaires ----------
+
+const forms = {
+  labels(f) {
+    printBlankLabels(Number(f.n.value), f.size.value);
+  },
+  async give(f) {
+    const itemId = f.elements['objet'].value;
+    const e = S.getItem(itemId);
+    if (!e) throw new Error('Choisissez un objet.');
+    const whoId = f.elements['who'].value;
+    const person = S.membersOf(f.elements['circle'].value).find((m) => m.name === whoId);
+    const name = whoId ? (person ? person.displayName : whoId) : f.elements['other'].value.trim();
+    if (!whoId && !name) throw new Error('Indiquez le nom de la personne.');
+    if (e.doc.kind === 'lend') {
+      await S.lendItem(itemId, { borrowerId: whoId || null, borrowerName: name, dueAt: f.elements['due'].value || null, note: f.elements['note'].value.trim() });
+      toast(whoId ? `Prêt proposé : ${name} doit le valider.` : 'Prêt enregistré.');
+    } else {
+      await S.giveItem(itemId, { recipientId: whoId || null, recipientName: name });
+      const what = e.doc.kind === 'sell' ? 'Vente' : 'Don';
+      toast(whoId ? `${what} proposé${e.doc.kind === 'sell' ? 'e' : ''} : ${name} doit valider.` : `${what} enregistré${e.doc.kind === 'sell' ? 'e' : ''}.`);
+    }
+    go('#/loans');
+  },
+  'isbn-go'(f) {
+    const isbn = toIsbn13(f.elements['isbn'].value);
+    if (!isbn) throw new Error("Ce n'est pas un ISBN valide.");
+    go('#/isbn/' + isbn);
+  },
+  async login(f) {
+    await S.login(f.username.value, f.password.value);
+    afterLogin();
+  },
+  async signup(f) {
+    const username = f.username.value.trim().toLowerCase();
+    const r = await api('POST', '/signup', {
+      code: f.code.value, displayName: f.displayName.value, username, password: f.password.value,
+    });
+    await S.login(username, f.password.value);
+    toast('Compte créé. Bienvenue !');
+    if (r.circle) {
+      sessionStorage.removeItem('partage.pendingJoin');
+      return go('#/circle/' + r.circle);
+    }
+    go('#/circles');
+  },
+  async join(f) {
+    const code = f.code.value.trim();
+    const r = await api('POST', '/join', { code });
+    await S.refreshCircles();
+    toast(`Bienvenue dans « ${r.circle.name} ».`);
+    go('#/circle/' + r.circle.db);
+  },
+  async 'circle-new'(f) {
+    const r = await api('POST', '/circles', { name: f.elements['name'].value, description: f.elements['description'].value });
+    await S.refreshCircles();
+    toast('Groupe créé. Invitez vos proches !');
+    go('#/circle/' + r.circle.db);
+  },
+  async 'circle-edit'(f) {
+    await api('PATCH', '/circles/' + f.dataset.db, {
+      name: f.elements['name'].value, description: f.elements['description'].value, membersCanInvite: f.elements['membersCanInvite'].checked,
+    });
+    await S.refreshCircles();
+    toast('Réglages enregistrés.');
+    route();
+  },
+  async invite(f) {
+    const r = await api('POST', `/circles/${f.dataset.db}/invites`, { maxUses: f.maxUses.value, days: f.days.value });
+    const c = S.state.circles.find((x) => x.db === f.dataset.db);
+    const text = `${S.state.me.displayName} vous invite à rejoindre le groupe « ${c.name} » sur Partajoie : ${r.url.replace(/^https?:\/\/[^/]+/, baseUrl())}\nLe code d'invitation : ${r.code}`;
+    const link = r.url.replace(/^https?:\/\/[^/]+/, baseUrl());
+    dialog(`<div class="stack">
+      <h2>Invitation prête</h2>
+      <div class="qrbox">${qrSvg(link)}</div>
+      <p class="center">Le code d'invitation :<br><strong class="code">${esc(r.code)}</strong></p>
+      <p class="center linkline"><a href="${esc(link)}">${esc(link)}</a></p>
+      <p class="muted center">Valable jusqu'au ${fmtDate(r.expiresAt)} pour ${r.maxUses} personne${r.maxUses > 1 ? 's' : ''}.</p>
+      <div class="actions">
+        <button class="btn primary" data-act="copy" data-text="${esc(text)}">Copier le message</button>
+        <button class="btn" data-act="copy" data-text="${esc(link)}">Copier le lien</button>
+        ${navigator.share ? `<button class="btn" data-act="share" data-text="${esc(text)}">Partager…</button>` : ''}
+        <button class="btn" data-act="close">Fermer</button>
+      </div></div>`);
+  },
+  async lend(f) {
+    const people = S.peopleIn(S.getItem(f.dataset.id).dbs);
+    const who = f.who.value;
+    let borrowerId = null;
+    let borrowerName;
+    if (who) {
+      borrowerId = who;
+      borrowerName = (people.find((p) => p.name === who) || {}).displayName || who;
+    } else {
+      borrowerName = f.other.value.trim();
+      if (!borrowerName) throw new Error('Indiquez le nom de la personne.');
+    }
+    await S.lendItem(f.dataset.id, { borrowerId, borrowerName, dueAt: f.due.value || null, note: f.note.value.trim() });
+    closeDialog();
+    toast(borrowerId ? `Prêt proposé : ${borrowerName} doit le valider.` : 'Prêt enregistré.');
+    route();
+  },
+  async gone(f) {
+    await S.markGone(f.dataset.id, f.to.value.trim());
+    closeDialog();
+    route();
+  },
+  async request(f) {
+    await S.sendRequest(f.dataset.id, f.db.value, f.message.value.trim());
+    toast('Demande envoyée.');
+    route();
+  },
+  async answer(f, ev) {
+    const status = ev.submitter && ev.submitter.value;
+    await S.answerRequest(f.dataset.id, status, f.reply.value.trim());
+    route();
+  },
+  async password(f) {
+    await api('POST', '/me/password', { oldPassword: f.oldPassword.value, newPassword: f.newPassword.value });
+    await S.login(S.state.me.name, f.newPassword.value);
+    f.reset();
+    toast('Mot de passe modifié.');
+  },
+  async item(f) {
+    const dbs = [...f.querySelectorAll('[name=circles]')]
+      .filter((x) => x.type === 'hidden' || x.checked).map((x) => x.value);
+    const kind = f.kind.value;
+    const price = kind === 'sell' && f.price.value !== '' ? Number(f.price.value) : null;
+    const fields = {
+      kind,
+      title: f.elements['title'].value.trim(),
+      category: f.category.value,
+      description: f.description.value.trim(),
+      condition: f.condition.value,
+      price,
+      isbn: f.elements['isbn'].value || null,
+      author: f.elements['author'].value.trim(),
+    };
+    const id = await S.saveItem({
+      id: f.dataset.id || null,
+      labelId: f.elements['label'].value || null,
+      fields,
+      photoBlob: formPhoto.blob,
+      removePhoto: formPhoto.remove,
+      dbs,
+    });
+    if (S.state.circles.length > 1) localStorage.setItem('partage.lastCircles', JSON.stringify(dbs));
+    toast('Objet enregistré.');
+    go(itemHref(id));
+  },
+};
+
+function afterLogin() {
+  const pending = sessionStorage.getItem('partage.pendingJoin');
+  if (pending) {
+    sessionStorage.removeItem('partage.pendingJoin');
+    return go('#/join/' + pending);
+  }
+  const after = sessionStorage.getItem('partage.after');
+  sessionStorage.removeItem('partage.after');
+  go(after && !/login|signup/.test(after) ? after : '#/');
+}
+
+// ---------- Écouteurs globaux ----------
+
+export function bindEvents() {
+  document.addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-act]');
+    if (!el) return;
+    const fn = actions[el.dataset.act];
+    if (fn) {
+      ev.preventDefault();
+      Promise.resolve(fn(el, ev)).catch((e) => toast(e.message || 'Erreur', 'err'));
+    }
+  });
+
+  document.addEventListener('submit', async (ev) => {
+    const f = ev.target.closest('form[data-form]');
+    if (!f) return;
+    ev.preventDefault();
+    const fn = forms[f.dataset.form];
+    if (!fn) return;
+    const btns = f.querySelectorAll('button');
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      await fn(f, ev);
+    } catch (e) {
+      toast(e.message || 'Erreur', 'err');
+    } finally {
+      btns.forEach((b) => (b.disabled = false));
+    }
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.id === 'isbnInput') {
+      ev.preventDefault();
+      applyIsbn(ev.target.value);
+    }
+  });
+
+  // Couverture introuvable : on retire simplement l'image.
+  document.addEventListener('error', (ev) => {
+    if (ev.target.classList && ev.target.classList.contains('bookcover')) ev.target.remove();
+  }, true);
+
+  document.addEventListener('input', (ev) => {
+    if (ev.target.id === 'q') {
+      ui.q = ev.target.value;
+      refreshList();
+    }
+  });
+
+  document.addEventListener('change', async (ev) => {
+    const t = ev.target;
+    if (t.dataset && t.dataset.filter) {
+      const k = t.dataset.filter;
+      ui[k] = k === 'mine' ? t.checked : t.value;
+      refreshList();
+    }
+    if (t.closest && t.closest('form[data-form="give"]')) {
+      const gf = t.closest('form');
+      if (t.name === 'circle') fillGive(gf);
+      else syncGive(gf);
+    }
+    if (t.name === 'kind' && t.closest('form[data-form="item"]')) syncPriceRow();
+    if (t.name === 'category' && t.closest('form[data-form="item"]')) syncAuthorRow();
+    if (t.id === 'photoInput' && t.files[0]) {
+      try {
+        const blob = await resizeImage(t.files[0]);
+        formPhoto = { blob, remove: false };
+        const p = document.getElementById('photoPreview');
+        p.className = 'thumb big';
+        p.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="Aperçu">`;
+      } catch (e) {
+        toast(e.message, 'err');
+      }
+    }
+  });
+}
