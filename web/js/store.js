@@ -370,19 +370,22 @@ export async function saveItem({ id, labelId, fields, photoBlob, removePhoto, db
   const known = id ? getItem(id) : null;
   const keepLabel = recycled ? labelId : known && known.doc.labelId;
   const previous = id ? dbsHolding(itemId, 'items') : [];
+  // Ajout dans un nouveau groupe : on part de la fiche existante (prêté, réservé, donné…), sans les champs
+  // techniques de CouchDB. La photo est recopiée plus bas.
+  const shared = known ? Object.fromEntries(Object.entries(known.doc).filter(([k]) => !k.startsWith('_') && k !== 'hasPhoto')) : {};
   const stamp = nowIso();
   for (const db of dbs) {
     const cur = await getIn(db, itemId);
     const doc = {
       status: 'available',
-      ...(cur || {}),
+      ...(cur || shared),
       ...fields,
       ...(keepLabel ? { labelId: keepLabel } : {}),
       _id: itemId,
       type: 'item',
       ownerId: state.me.name,
       ownerName: state.me.displayName,
-      createdAt: (cur && cur.createdAt) || stamp,
+      createdAt: (cur || shared).createdAt || stamp,
       updatedAt: stamp,
     };
     if (photoBlob) {
