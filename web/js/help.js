@@ -61,6 +61,7 @@ const sections = [
       <li>Un administrateur ouvre le cercle, touche « Partager avec une autre installation » et envoie le code en privé.</li>
       <li>L'autre le colle chez lui : « Mes cercles », puis « Héberger le groupe d'une autre installation ».</li>
     </ol>
+    <p>Pour équiper un voisin sans rien y connaître, il y a <a href="#/carte">la carte mémoire prête à l'emploi</a>.</p>
     <p>Celui qui héberge un cercle peut en lire tout le contenu : choisissez quelqu'un de confiance.</p>`],
   ['🔒', 'Qui voit quoi ?', `
     <p>Les membres d'un cercle voient ses objets, ses membres et ses prêts. La personne qui héberge l'appli peut techniquement tout lire.</p>

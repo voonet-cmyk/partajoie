@@ -9,7 +9,7 @@ Pour avoir son Partajoie sans écran, clavier ni terminal : on grave une carte, 
 - Un **Raspberry Pi 4 ou 5** (2 Go de mémoire ou plus) et son alimentation.
 - Une **carte microSD de 16 Go ou plus**. Tout son contenu sera effacé.
 - Un **câble réseau** entre le Raspberry Pi et la box (pas de wifi).
-- Le fichier **`partajoie-carte.img.xz`**.
+- Le fichier **`partajoie-carte.img.xz`**, à télécharger dans le Partajoie d'un voisin : « Mon compte », « La carte mémoire prête à l'emploi ».
 
 ## 1. Graver la carte
 

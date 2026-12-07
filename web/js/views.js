@@ -240,6 +240,7 @@ export async function route() {
     if (name === 'circles') return viewCircles();
     if (name === 'circle') return viewCircle(parts[1]);
     if (name === 'me') return viewMe();
+    if (name === 'carte') return viewCard();
     go('#/');
   } catch (e) {
     console.error(e);
@@ -1140,11 +1141,58 @@ function viewMe() {
     </form>
     <h2>Installer l'appli</h2>
     <button class="btn" data-act="install">📲 Mettre Partajoie sur l'écran d'accueil</button>
+    <h2>Un Partajoie chez un voisin</h2>
+    <a class="btn" href="#/carte">💾 La carte mémoire prête à l'emploi</a>
     <h2>Session</h2>
     <button class="btn danger" data-act="logout">Se déconnecter</button>
     <p class="muted">La déconnexion efface aussi les données stockées sur cet appareil.</p>
   </div>`);
   if (me.serverAdmin) fillResets();
+}
+
+// ---------- Carte mémoire pour Raspberry Pi ----------
+
+const CARD = '/api/telecharger/partajoie-carte.img.xz';
+
+async function viewCard() {
+  setView(`<div class="page">
+    <a class="back" href="#/me">← Mon compte</a>
+    <h1>La carte mémoire prête à l'emploi</h1>
+    <p>Pour qu'un voisin ait <strong>son propre Partajoie</strong>, sans écran, clavier ni terminal. Pour seulement utiliser l'appli, une invitation suffit !</p>
+    <div id="carddl" class="panel"><p class="muted">Recherche du fichier…</p></div>
+    <div class="panel help">
+      <h3>1. Ce qu'il faut</h3>
+      <ul><li>Un Raspberry Pi 4 ou 5 (2 Go ou plus) et son alimentation</li><li>Une carte microSD de 16 Go ou plus</li><li>Un câble réseau vers la box</li></ul>
+      <h3>2. Graver la carte, sur un ordinateur</h3>
+      <ol><li>Téléchargez le fichier ci-dessus. Ne le décompressez pas.</li>
+      <li>Installez <a href="https://www.raspberrypi.com/software/" target="_blank" rel="noopener">Raspberry Pi Imager</a>.</li>
+      <li>Choisissez le modèle, puis « Utiliser une image personnalisée » et le fichier.</li>
+      <li>Choisissez la carte et lancez l'écriture. <strong>Tout son contenu sera effacé.</strong> Si on vous propose de personnaliser les réglages, répondez non.</li></ol>
+      <h3>3. Brancher</h3>
+      <p>La carte, le câble réseau, puis le courant. Attendez cinq minutes.</p>
+      <h3>4. Se laisser guider</h3>
+      <p>Sur un téléphone connecté au wifi de la maison, ouvrez <strong>http://partajoie.local</strong>. Comptez une demi-heure, surtout de l'attente.</p>
+      <p><a href="https://github.com/voonet-cmyk/partajoie/blob/main/carte/README.md" target="_blank" rel="noopener">Notice complète</a></p>
+    </div>
+  </div>`);
+  let html;
+  try {
+    const r = await fetch(CARD, { method: 'HEAD', cache: 'no-store' });
+    if (r.ok) {
+      const mo = Math.round(Number(r.headers.get('Content-Length')) / 1048576);
+      const s = await fetch(CARD + '.sha256', { cache: 'no-store' });
+      const sum = s.ok ? ((await s.text()).match(/^[0-9a-f]{64}/) || [''])[0] : '';
+      html = `<p><strong>À faire depuis un ordinateur.</strong> Ouvrez-y cette adresse :<br><span class="linkline">${esc(baseUrl())}/#/carte</span></p>
+        <a class="btn primary" href="${CARD}" download="partajoie-carte.img.xz">⬇️ Télécharger${mo ? ` (${mo} Mo)` : ''}</a>
+        <p class="muted">Version d'essai : pas encore testée sur un vrai Raspberry Pi.</p>
+        ${sum ? `<details class="muted"><summary>Vérifier le fichier (SHA-256)</summary><span class="linkline">${sum}</span></details>` : ''}`;
+    } else if (r.status === 401) html = '<p>Reconnectez-vous pour télécharger le fichier.</p>';
+    else html = "<p>Cette installation ne propose pas le fichier. Demandez-le à la personne qui vous a fait connaître Partajoie.</p>";
+  } catch {
+    html = '<p>Il faut Internet pour télécharger le fichier.</p>';
+  }
+  const box = document.getElementById('carddl');
+  if (box) box.innerHTML = html;
 }
 
 // Demandes de mot de passe oublié, pour le propriétaire de l'installation.

@@ -1,0 +1,3 @@
+Fichiers proposés au téléchargement dans l'appli, aux personnes connectées (page « Mon compte », « La carte mémoire »).
+Déposez ici partajoie-carte.img.xz et partajoie-carte.img.xz.sha256, fabriqués par carte/fabriquer.sh.
+Pour un autre dossier : CARTE_DIR=/chemin dans le fichier .env, puis docker compose up -d.
